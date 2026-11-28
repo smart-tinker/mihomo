@@ -403,6 +403,7 @@ function New-CvrIdleOperatorOutcome {
         [string]$SourceManifestSha256,
         [string]$FailureStage,
         [string]$FailureType,
+        [string]$FailureCause,
         [int]$FailureLine = 0
     )
     $value = [ordered]@{
@@ -419,6 +420,7 @@ function New-CvrIdleOperatorOutcome {
     if ($SourceManifestSha256) { $value.sourceManifestSha256 = $SourceManifestSha256 }
     if ($FailureStage -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation')) { $value.failureStage = $FailureStage }
     if ($FailureType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $value.failureType = $FailureType }
+    if ($FailureCause -cin @('item-read','object','acl-read','owner','inheritance','rule-read','rule-count','rule')) { $value.failureCause = $FailureCause }
     if ($FailureLine -ge 1 -and $FailureLine -le 999999) { $value.failureLine = $FailureLine }
     return [PSCustomObject]$value
 }
@@ -768,7 +770,11 @@ function Invoke-CvrIdleCaptureOperator {
             $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
             if ($candidateLine -ge 1 -and $candidateLine -le 999999) { $failureLine = $candidateLine }
         }
-        $public = New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage $stage -FailureType $failureType -FailureLine $failureLine
+        $failureCause = ''
+        if ($failure.Exception -and $failure.Exception.Message -cmatch '^Idle capture ACL validation failed: (item-read|object|acl-read|owner|inheritance|rule-read|rule-count|rule)\.$') {
+            $failureCause = [string]$Matches[1]
+        }
+        $public = New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage $stage -FailureType $failureType -FailureCause $failureCause -FailureLine $failureLine
         return [PSCustomObject]@{ Public = $public }
     } finally {
         if ($binding -and $binding.OpenFiles) {
@@ -796,6 +802,7 @@ function Get-CvrIdleOperatorFailureSummary {
         stderrPresent = 'unknown'
         failureStage = 'unknown'
         failureType = 'unknown'
+        failureCause = 'unknown'
         failureLine = 'unknown'
     }
     $processExit = $Child.PSObject.Properties['ExitCode']
@@ -849,6 +856,11 @@ function Get-CvrIdleOperatorFailureSummary {
             $property = $public.PSObject.Properties['failureType']
             if ($property -and $property.Value -is [string] -and $property.Value -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') {
                 $summary.failureType = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['failureCause']
+            if ($property -and $property.Value -is [string] -and
+                $property.Value -cin @('item-read','object','acl-read','owner','inheritance','rule-read','rule-count','rule')) {
+                $summary.failureCause = [string]$property.Value
             }
             $property = $public.PSObject.Properties['failureLine']
             if ($property -and

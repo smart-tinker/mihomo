@@ -11,11 +11,11 @@ function Assert-PreflightTest([bool]$Condition, [string]$Message) {
 
 $diagnosticChild = [PSCustomObject]@{
     ExitCode = 2
-    StdOut = '{"status":"INCOMPLETE","reason":"fresh-observation","result":"UNKNOWN","exitCode":2,"timedOut":false,"childStopped":true,"childExitCode":0,"failureStage":"post-preflight-observation","failureType":"RuntimeException","failureLine":123,"path":"SYNTHETIC_PRIVATE_PATH","failureMessage":"SYNTHETIC_PRIVATE_ERROR"}'
+    StdOut = '{"status":"INCOMPLETE","reason":"fresh-observation","result":"UNKNOWN","exitCode":2,"timedOut":false,"childStopped":true,"childExitCode":0,"failureStage":"post-preflight-observation","failureType":"RuntimeException","failureCause":"rule-count","failureLine":123,"path":"SYNTHETIC_PRIVATE_PATH","failureMessage":"SYNTHETIC_PRIVATE_ERROR"}'
     StdErr = 'SYNTHETIC_PRIVATE_STDERR'
 }
 $diagnostic = Get-CvrIdleOperatorFailureSummary -Child $diagnosticChild
-Assert-PreflightTest ($diagnostic -ceq 'status=INCOMPLETE reason=fresh-observation result=UNKNOWN resultExit=2 timedOut=false childStopped=true childExit=0 processExit=2 stderrPresent=true failureStage=post-preflight-observation failureType=RuntimeException failureLine=123') 'Idle operator failure summary must expose only safe stage, type, and line fields.'
+Assert-PreflightTest ($diagnostic -ceq 'status=INCOMPLETE reason=fresh-observation result=UNKNOWN resultExit=2 timedOut=false childStopped=true childExit=0 processExit=2 stderrPresent=true failureStage=post-preflight-observation failureType=RuntimeException failureCause=rule-count failureLine=123') 'Idle operator failure summary must expose only safe stage, type, and line fields.'
 Assert-PreflightTest ($diagnostic -notmatch 'SYNTHETIC_PRIVATE') 'Idle operator failure summary must not expose raw output.'
 
 $invalidDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@{
@@ -23,14 +23,14 @@ $invalidDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@
     StdOut = 'SYNTHETIC_PRIVATE_PATH'
     StdErr = ''
 })
-Assert-PreflightTest ($invalidDiagnostic -ceq 'status=unknown reason=unknown result=unknown resultExit=unknown timedOut=unknown childStopped=unknown childExit=unknown processExit=2 stderrPresent=false failureStage=unknown failureType=unknown failureLine=unknown') 'Invalid child output must have a fixed, redacted diagnostic.'
+Assert-PreflightTest ($invalidDiagnostic -ceq 'status=unknown reason=unknown result=unknown resultExit=unknown timedOut=unknown childStopped=unknown childExit=unknown processExit=2 stderrPresent=false failureStage=unknown failureType=unknown failureCause=unknown failureLine=unknown') 'Invalid child output must have a fixed, redacted diagnostic.'
 
 $unsafeDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@{
     ExitCode = 2
-    StdOut = '{"failureStage":"SYNTHETIC_PRIVATE_PATH","failureType":"SYNTHETIC_PRIVATE_ERROR","failureLine":"123"}'
+    StdOut = '{"failureStage":"SYNTHETIC_PRIVATE_PATH","failureType":"SYNTHETIC_PRIVATE_ERROR","failureCause":"SYNTHETIC_PRIVATE_REASON","failureLine":"123"}'
     StdErr = ''
 })
-Assert-PreflightTest ($unsafeDiagnostic -ceq 'status=unknown reason=unknown result=unknown resultExit=unknown timedOut=unknown childStopped=unknown childExit=unknown processExit=2 stderrPresent=false failureStage=unknown failureType=unknown failureLine=unknown') 'Unsafe failure location fields were not redacted.'
+Assert-PreflightTest ($unsafeDiagnostic -ceq 'status=unknown reason=unknown result=unknown resultExit=unknown timedOut=unknown childStopped=unknown childExit=unknown processExit=2 stderrPresent=false failureStage=unknown failureType=unknown failureCause=unknown failureLine=unknown') 'Unsafe failure location fields were not redacted.'
 Assert-PreflightTest ($unsafeDiagnostic -notmatch 'SYNTHETIC_PRIVATE') 'Unsafe failure location fields exposed private data.'
 
 

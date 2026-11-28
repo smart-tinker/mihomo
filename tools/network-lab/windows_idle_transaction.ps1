@@ -306,27 +306,36 @@ function Assert-CvrIdleCaptureAcl {
         [switch]$Directory
     )
 
+    $failureCause = 'item-read'
     try {
         $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        $failureCause = 'object'
         if ((([int]$item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
             [bool]$item.PSIsContainer -ne [bool]$Directory) {
             throw 'invalid'
         }
+        $failureCause = 'acl-read'
         $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
         $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
-        if (-not $ownerSid -or -not $acl.AreAccessRulesProtected -or
+        $failureCause = 'owner'
+        if (-not $ownerSid -or
             $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $ownerSid.Value) {
             throw 'invalid'
         }
+        $failureCause = 'inheritance'
+        if (-not $acl.AreAccessRulesProtected) { throw 'invalid' }
 
         $expectedSids = @{}
         $expectedSids[$ownerSid.Value] = $true
         $expectedSids['S-1-5-18'] = $true
         $expectedSids['S-1-5-32-544'] = $true
+        $failureCause = 'rule-read'
         $rules = @($acl.Access)
+        $failureCause = 'rule-count'
         if ($rules.Count -ne $expectedSids.Count) { throw 'invalid' }
         $expectedInheritance = if ($Directory) { 3 } else { 0 }
         $seenSids = @{}
+        $failureCause = 'rule'
         foreach ($rule in $rules) {
             $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value
             if (-not $expectedSids.ContainsKey($sid) -or $seenSids.ContainsKey($sid) -or
@@ -341,10 +350,9 @@ function Assert-CvrIdleCaptureAcl {
         }
         return $true
     } catch {
-        throw 'Idle capture ACL validation failed.'
+        throw "Idle capture ACL validation failed: $failureCause."
     }
 }
-
 function Set-CvrIdleCaptureAcl {
     [CmdletBinding()]
     param(
