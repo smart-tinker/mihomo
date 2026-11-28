@@ -1548,8 +1548,8 @@ exit ([int]$operatorExitCode)
     }
 
     foreach ($coreReadCase in @(
-        [PSCustomObject]@{ Name='program-files-core'; Path=$programFilesPath; FailureCause='pin-read-program-files-core' },
-        [PSCustomObject]@{ Name='service-core'; Path=$serviceCorePath; FailureCause='pin-read-service-core' }
+        [PSCustomObject]@{ Name='program-files-core'; Path=$programFilesPath; FailureCause='pin-read-program-files-core-IOException-0x80070020' },
+        [PSCustomObject]@{ Name='service-core'; Path=$serviceCorePath; FailureCause='pin-read-service-core-IOException-0x80070020' }
     )) {
         $readLock = [IO.File]::Open($coreReadCase.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         try {
