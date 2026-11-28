@@ -505,6 +505,16 @@ try {
     $serviceDirectory = Join-Path $fixtureRoot 'service-core'
     $null = New-Item -ItemType Directory -Path $programFilesDirectory -ErrorAction Stop
     $null = Set-CvrIdleCaptureAcl -Path $programFilesDirectory -Directory
+$aclBeforeDiagnostic = Get-Acl -LiteralPath $programFilesDirectory -ErrorAction Stop
+try {
+    Add-PreflightTestAclDrift -Path $programFilesDirectory
+    $aclFailure = $null
+    try { $null = Assert-CvrIdleCaptureAcl -Path $programFilesDirectory -Directory } catch { $aclFailure = [string]$_.Exception.Message }
+    Assert-PreflightTest ($aclFailure -ceq 'Idle capture ACL validation failed: rule-count.') 'Idle capture ACL refusal did not return its safe rule-count reason.'
+    Assert-PreflightTest ($aclFailure -notmatch 'SYNTHETIC_PRIVATE|program-files|S-1-') 'Idle capture ACL refusal exposed private details.'
+} finally {
+    Set-Acl -LiteralPath $programFilesDirectory -AclObject $aclBeforeDiagnostic -ErrorAction Stop
+}
     $null = New-Item -ItemType Directory -Path $serviceDirectory -ErrorAction Stop
     $null = Set-CvrIdleCaptureAcl -Path $serviceDirectory -Directory
     $programFilesPath = Join-Path $programFilesDirectory 'verge-mihomo.exe'
