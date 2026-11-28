@@ -760,7 +760,7 @@ function Invoke-CvrIdleCaptureOperator {
         $failure = $_
         $failureType = 'unknown'
         if ($failure.Exception) {
-            $candidateType = [string]$failure.Exception.GetType().Name
+            $candidateType = [string]$failure.Exception.GetBaseException().GetType().Name
             if ($candidateType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = $candidateType }
         }
         $failureLine = 0
