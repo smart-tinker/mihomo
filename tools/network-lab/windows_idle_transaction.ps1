@@ -350,6 +350,9 @@ function Assert-CvrIdleCaptureAcl {
         }
         return $true
     } catch {
+        if ($failureCause -eq 'acl-read' -and $_.Exception) {
+            $failureCause = 'acl-read-0x' + $_.Exception.GetBaseException().HResult.ToString('x8')
+        }
         throw "Idle capture ACL validation failed: $failureCause."
     }
 }
