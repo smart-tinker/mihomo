@@ -1547,6 +1547,23 @@ exit ([int]$operatorExitCode)
         [IO.File]::WriteAllBytes($seedPath, $seedBytes)
     }
 
+    foreach ($coreReadCase in @(
+        [PSCustomObject]@{ Name='program-files-core'; Path=$programFilesPath; FailureCause='pin-read-program-files-core' },
+        [PSCustomObject]@{ Name='service-core'; Path=$serviceCorePath; FailureCause='pin-read-service-core' }
+    )) {
+        $readLock = [IO.File]::Open($coreReadCase.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        try {
+            $before = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+            $invocation = Invoke-CaptureOperatorScenario -Name ($coreReadCase.Name + '-read-lock') -Scenario (New-CaptureOperatorScenario)
+            $after = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+        } finally {
+            $readLock.Dispose()
+        }
+        Assert-CaptureOperatorNoOutput -Before $before -After $after -Reason ($coreReadCase.Name + '-read-lock')
+        Assert-CaptureOperatorResponse -Invocation $invocation -ExpectedStatus 'INCOMPLETE' -ExpectedReason 'unknown-pin-drift' -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
+        Assert-PreflightTest ([string]$invocation.Document.failureCause -ceq [string]$coreReadCase.FailureCause) ('A locked ' + $coreReadCase.Name + ' did not report its safe pin-read category.')
+    }
+
     $programFilesOriginalBytes = [IO.File]::ReadAllBytes($programFilesPath)
     try {
         [IO.File]::WriteAllBytes($programFilesPath, [byte[]]@(9, 9, 9, 9))
