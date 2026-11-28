@@ -400,7 +400,10 @@ function New-CvrIdleOperatorOutcome {
         [object]$ChildExitCode,
         [string]$ReceiptId,
         [string]$PlanSha256,
-        [string]$SourceManifestSha256
+        [string]$SourceManifestSha256,
+        [string]$FailureStage,
+        [string]$FailureType,
+        [int]$FailureLine = 0
     )
     $value = [ordered]@{
         status = $Status
@@ -414,6 +417,9 @@ function New-CvrIdleOperatorOutcome {
     if ($ReceiptId) { $value.receiptId = $ReceiptId }
     if ($PlanSha256) { $value.planSha256 = $PlanSha256 }
     if ($SourceManifestSha256) { $value.sourceManifestSha256 = $SourceManifestSha256 }
+    if ($FailureStage -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation')) { $value.failureStage = $FailureStage }
+    if ($FailureType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $value.failureType = $FailureType }
+    if ($FailureLine -ge 1 -and $FailureLine -le 999999) { $value.failureLine = $FailureLine }
     return [PSCustomObject]$value
 }
 
@@ -751,7 +757,19 @@ function Invoke-CvrIdleCaptureOperator {
         elseif ($stage -eq 'plan') { $reason = 'plan-failed' }
         elseif ($stage -eq 'preflight') { $reason = 'preflight-unknown' }
         elseif ($stage -eq 'post-preflight-observation') { $reason = 'fresh-observation' }
-        return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason) }
+        $failure = $_
+        $failureType = 'unknown'
+        if ($failure.Exception) {
+            $candidateType = [string]$failure.Exception.GetType().Name
+            if ($candidateType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = $candidateType }
+        }
+        $failureLine = 0
+        if ($failure.InvocationInfo) {
+            $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
+            if ($candidateLine -ge 1 -and $candidateLine -le 999999) { $failureLine = $candidateLine }
+        }
+        $public = New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage $stage -FailureType $failureType -FailureLine $failureLine
+        return [PSCustomObject]@{ Public = $public }
     } finally {
         if ($binding -and $binding.OpenFiles) {
             foreach ($handle in @($binding.OpenFiles)) { if ($handle) { try { $handle.Dispose() } catch {} } }
@@ -776,6 +794,9 @@ function Get-CvrIdleOperatorFailureSummary {
         childExit = 'unknown'
         processExit = 'unknown'
         stderrPresent = 'unknown'
+        failureStage = 'unknown'
+        failureType = 'unknown'
+        failureLine = 'unknown'
     }
     $processExit = $Child.PSObject.Properties['ExitCode']
     if ($processExit -and
@@ -819,6 +840,21 @@ function Get-CvrIdleOperatorFailureSummary {
                 if ($property -and $property.Value -is [bool]) {
                     $summary[$field] = if ($property.Value) { 'true' } else { 'false' }
                 }
+            }
+            $property = $public.PSObject.Properties['failureStage']
+            if ($property -and $property.Value -is [string] -and
+                $property.Value -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation')) {
+                $summary.failureStage = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['failureType']
+            if ($property -and $property.Value -is [string] -and $property.Value -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') {
+                $summary.failureType = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['failureLine']
+            if ($property -and
+                ($property.Value -is [int] -or $property.Value -is [long]) -and
+                [long]$property.Value -ge 1 -and [long]$property.Value -le 999999) {
+                $summary.failureLine = [string]$property.Value
             }
         }
     }

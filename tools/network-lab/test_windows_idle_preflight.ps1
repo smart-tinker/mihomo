@@ -25,6 +25,14 @@ $invalidDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@
 })
 Assert-PreflightTest ($invalidDiagnostic -ceq 'status=unknown reason=unknown result=unknown resultExit=unknown timedOut=unknown childStopped=unknown childExit=unknown processExit=2 stderrPresent=false failureStage=unknown failureType=unknown failureLine=unknown') 'Invalid child output must have a fixed, redacted diagnostic.'
 
+$unsafeDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@{
+    ExitCode = 2
+    StdOut = '{"failureStage":"SYNTHETIC_PRIVATE_PATH","failureType":"SYNTHETIC_PRIVATE_ERROR","failureLine":"123"}'
+    StdErr = ''
+})
+Assert-PreflightTest ($unsafeDiagnostic -ceq 'status=unknown reason=unknown result=unknown resultExit=unknown timedOut=unknown childStopped=unknown childExit=unknown processExit=2 stderrPresent=false failureStage=unknown failureType=unknown failureLine=unknown') 'Unsafe failure location fields were not redacted.'
+Assert-PreflightTest ($unsafeDiagnostic -notmatch 'SYNTHETIC_PRIVATE') 'Unsafe failure location fields exposed private data.'
+
 
 function New-PreflightTestDirectory([string]$Path) {
     $null = New-Item -ItemType Directory -Path $Path -ErrorAction Stop
