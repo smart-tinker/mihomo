@@ -1,3 +1,6 @@
+# Get-Acl and Set-Acl must load from this PowerShell host, not an inherited module path.
+Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
+
 function Invoke-CvrIdleTransaction {
     [CmdletBinding()]
     param(
