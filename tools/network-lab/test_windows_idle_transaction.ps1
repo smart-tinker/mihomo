@@ -4,6 +4,15 @@ if (-not (Test-Path -LiteralPath $modulePath -PathType Leaf)) {
     throw 'Expected behavior RED: shared idle transaction module is missing.'
 }
 . $modulePath
+$moduleAutoLoadingPreference = $PSModuleAutoLoadingPreference
+try {
+    $PSModuleAutoLoadingPreference = 'None'
+    try { $null = Get-Acl -LiteralPath $env:SystemRoot -ErrorAction Stop } catch {
+        throw 'Expected behavior RED: shared idle helper must load its ACL module explicitly.'
+    }
+} finally {
+    $PSModuleAutoLoadingPreference = $moduleAutoLoadingPreference
+}
 $corePreimagePathScript = Join-Path $PSScriptRoot 'windows_core_preimage_paths.ps1'
 if (-not (Test-Path -LiteralPath $corePreimagePathScript -PathType Leaf)) {
     throw 'Shared core preimage restore helper is missing.'
