@@ -351,7 +351,13 @@ function Assert-CvrIdleCaptureAcl {
         return $true
     } catch {
         if ($failureCause -eq 'acl-read' -and $_.Exception) {
-            $failureCause = 'acl-read-0x' + $_.Exception.GetBaseException().HResult.ToString('x8')
+            $aclError = $_
+            $category = [string]$aclError.CategoryInfo.Category
+            if ($category -notmatch '^[A-Za-z][A-Za-z0-9_]{0,31}$') { $category = 'unknown' }
+            $errorId = [string](($aclError.FullyQualifiedErrorId -split ',', 2)[0])
+            if ($errorId -notmatch '^[A-Za-z][A-Za-z0-9_]{0,63}$') { $errorId = 'unknown' }
+            $hresult = $aclError.Exception.GetBaseException().HResult
+            $failureCause = 'acl-read-{0}-{1}-0x{2:x8}' -f $category, $errorId, $hresult
         }
         throw "Idle capture ACL validation failed: $failureCause."
     }
