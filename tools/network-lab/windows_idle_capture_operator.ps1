@@ -225,9 +225,13 @@ function ConvertTo-CvrIdleOperatorObservation {
     $serviceCorePath = [string]$capture.corePair.service.path
     try {
         $programFilesSha = (Get-FileHash -LiteralPath $programFilesPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    } catch {
+        throw 'CVR_CAPTURE_UNKNOWN:pin-read-program-files-core'
+    }
+    try {
         $serviceCoreSha = (Get-FileHash -LiteralPath $serviceCorePath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
     } catch {
-        throw 'CVR_CAPTURE_UNKNOWN:pin-drift'
+        throw 'CVR_CAPTURE_UNKNOWN:pin-read-service-core'
     }
     if ($programFilesSha -ine [string]$pins.programFilesCore -or
         $serviceCoreSha -ine [string]$pins.serviceCore) {
@@ -420,7 +424,7 @@ function New-CvrIdleOperatorOutcome {
     if ($SourceManifestSha256) { $value.sourceManifestSha256 = $SourceManifestSha256 }
     if ($FailureStage -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation')) { $value.failureStage = $FailureStage }
     if ($FailureType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $value.failureType = $FailureType }
-    if ($FailureCause -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule)$') { $value.failureCause = $FailureCause }
+    if ($FailureCause -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core)$') { $value.failureCause = $FailureCause }
     if ($FailureLine -ge 1 -and $FailureLine -le 999999) { $value.failureLine = $FailureLine }
     return [PSCustomObject]$value
 }
@@ -585,8 +589,15 @@ function Invoke-CvrIdleCaptureOperator {
             $observation = ConvertTo-CvrIdleOperatorObservation -Snapshot $snapshot -Request $request
         } catch {
             $reason = 'unknown-observation'
-            if ($_.Exception.Message -match '^CVR_CAPTURE_UNKNOWN:([a-z-]+)$') {
+            $failureCause = ''
+            if ($_.Exception.Message -match '^CVR_CAPTURE_UNKNOWN:(pin-read-(?:program-files|service)-core)$') {
+                $reason = 'unknown-pin-drift'
+                $failureCause = $Matches[1]
+            } elseif ($_.Exception.Message -match '^CVR_CAPTURE_UNKNOWN:([a-z-]+)$') {
                 $reason = 'unknown-' + $Matches[1]
+            }
+            if ($failureCause) {
+                return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage 'observe' -FailureCause $failureCause) }
             }
             return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason) }
         }
@@ -859,7 +870,7 @@ function Get-CvrIdleOperatorFailureSummary {
             }
             $property = $public.PSObject.Properties['failureCause']
             if ($property -and $property.Value -is [string] -and
-                $property.Value -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule)$') {
+                $property.Value -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core)$') {
                 $summary.failureCause = [string]$property.Value
             }
             $property = $public.PSObject.Properties['failureLine']
