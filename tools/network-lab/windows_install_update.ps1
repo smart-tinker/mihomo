@@ -477,6 +477,42 @@ $captureChild = Invoke-CvrIdleOperatorChild -ScriptPath $captureOperatorPath -Ar
 ) -TimeoutSeconds 180 -WorkingDirectory $script:idleStageRoot
 if ($captureChild.ExitCode -ne 0 -or -not [string]::IsNullOrEmpty($captureChild.StdErr)) {
     $failureSummary = Get-CvrIdleOperatorFailureSummary -Child $captureChild
+    if ($failureSummary -match 'reason=unknown-pin-drift') {
+        $seedDiagnostic = $null
+        try {
+            $seedDiagnostic = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($seedPath, [Text.UTF8Encoding]::new($false, $true))) -ErrorAction Stop
+        } catch {}
+        $pinDiagnostics = @()
+        foreach ($name in @('programFilesCore','serviceCore')) {
+            $liveState = 'missing'
+            try {
+                $path = [string]$script:idlePinnedFiles[$name]
+                if (Test-Path -LiteralPath $path -PathType Leaf) {
+                    $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+                    $liveState = if ($actual -ceq [string]$script:idleExpectedPins[$name]) { 'match' } else { 'mismatch' }
+                }
+            } catch { $liveState = 'unreadable' }
+            $seedPinState = 'unknown'
+            $seedPathState = 'unknown'
+            if ($seedDiagnostic) {
+                $entryName = if ($name -ceq 'programFilesCore') { 'programFiles' } else { 'service' }
+                $pinProperty = $seedDiagnostic.ExpectedPins.PSObject.Properties[$name]
+                $entryProperty = $seedDiagnostic.Capture.corePair.PSObject.Properties[$entryName]
+                if ($pinProperty) {
+                    $seedPinState = if ([string]$pinProperty.Value -ceq [string]$script:idleExpectedPins[$name]) { 'match' } else { 'mismatch' }
+                }
+                if ($entryProperty) {
+                    try {
+                        $seedCorePath = [IO.Path]::GetFullPath([string]$entryProperty.Value.path)
+                        $runnerCorePath = [IO.Path]::GetFullPath([string]$script:idlePinnedFiles[$name])
+                        $seedPathState = if ($seedCorePath -ieq $runnerCorePath) { 'match' } else { 'mismatch' }
+                    } catch { $seedPathState = 'invalid' }
+                }
+            }
+            $pinDiagnostics += "$name live=$liveState seedPin=$seedPinState seedPath=$seedPathState"
+        }
+        Write-Host ('Capture pin boundary: ' + ($pinDiagnostics -join ' '))
+    }
     throw "Packaged Capture/Plan/Preflight child failed ($failureSummary)."
 }
 $publicCaptureResult = ConvertFrom-Json -InputObject $captureChild.StdOut -ErrorAction Stop
