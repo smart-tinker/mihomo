@@ -18,6 +18,13 @@ $diagnostic = Get-CvrIdleOperatorFailureSummary -Child $diagnosticChild
 Assert-PreflightTest ($diagnostic -ceq 'status=INCOMPLETE reason=fresh-observation result=UNKNOWN resultExit=2 timedOut=false childStopped=true childExit=0 processExit=2 stderrPresent=true failureStage=post-preflight-observation failureType=RuntimeException failureCause=rule-count failureLine=123') 'Idle operator failure summary must expose only safe stage, type, and line fields.'
 Assert-PreflightTest ($diagnostic -notmatch 'SYNTHETIC_PRIVATE') 'Idle operator failure summary must not expose raw output.'
 
+$aclCodeDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@{
+    ExitCode = 2
+    StdOut = '{"failureCause":"acl-read-0x80070005"}'
+    StdErr = ''
+})
+Assert-PreflightTest ($aclCodeDiagnostic -match 'failureCause=acl-read-0x80070005') 'Safe ACL read HRESULT was not retained.'
+
 $invalidDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@{
     ExitCode = 2
     StdOut = 'SYNTHETIC_PRIVATE_PATH'
