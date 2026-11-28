@@ -785,7 +785,7 @@ function Get-CvrIdleOperatorFailureSummary {
     }
     $stderr = $Child.PSObject.Properties['StdErr']
     if ($stderr -and $stderr.Value -is [string]) {
-        $summary.stderrPresent = [string](-not [string]::IsNullOrEmpty([string]$stderr.Value)).ToLowerInvariant()
+        $summary.stderrPresent = if ([string]::IsNullOrEmpty([string]$stderr.Value)) { 'false' } else { 'true' }
     }
 
     $stdout = $Child.PSObject.Properties['StdOut']
@@ -817,7 +817,7 @@ function Get-CvrIdleOperatorFailureSummary {
             foreach ($field in @('timedOut', 'childStopped')) {
                 $property = $public.PSObject.Properties[$field]
                 if ($property -and $property.Value -is [bool]) {
-                    $summary[$field] = ([string]$property.Value).ToLowerInvariant()
+                    $summary[$field] = if ($property.Value) { 'true' } else { 'false' }
                 }
             }
         }
