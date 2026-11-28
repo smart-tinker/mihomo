@@ -316,8 +316,8 @@ function Assert-CvrIdleCaptureAcl {
         }
         $failureCause = 'acl-read'
         $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
-        $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
         $failureCause = 'owner'
+        $ownerSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
         if (-not $ownerSid -or
             $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -cne $ownerSid.Value) {
             throw 'invalid'
