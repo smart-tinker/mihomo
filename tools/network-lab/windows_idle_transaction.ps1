@@ -1512,6 +1512,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
         $null = Assert-CvrIdleTargetCapture -Capture $capture -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins
         $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $ExpectedPins -ExpectedLocalRoot $localRoot
 
+        # Keep synchronous callbacks in the staged scope; PS 5.1 closures hide dot-sourced helpers.
         $actionClosure = {
             param($unused)
             try {
@@ -1533,7 +1534,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                 $handoffState.ActionErrorType = $_.Exception.GetBaseException().GetType().Name
                 throw 'candidate-action'
             }
-        }.GetNewClosure()
+        }
         $restoreClosure = {
             param($unused)
             try {
@@ -1551,7 +1552,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                 $handoffState.RestoreErrorType = $_.Exception.GetBaseException().GetType().Name
                 throw 'restore-callback'
             }
-        }.GetNewClosure()
+        }
         $verifyClosure = {
             param($unused, $restoreResult)
             try {
@@ -1574,14 +1575,14 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                 $handoffState.VerifyErrorType = $_.Exception.GetBaseException().GetType().Name
                 throw 'restore-verification'
             }
-        }.GetNewClosure()
+        }
         $captureScript = {
             $null = Assert-CvrIdleTargetCapture -Capture $capture -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins
             $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $ExpectedPins -ExpectedLocalRoot $localRoot
             $freshBefore = & $RefreshObservationScript $capture
             $null = Assert-CvrIdleFreshObservation -Capture $capture -Fresh $freshBefore -RequireSameServicePid
             return $capture
-        }.GetNewClosure()
+        }
         $transaction = Invoke-CvrIdleTargetTransaction -CaptureScript $captureScript -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins -ActionScript $actionClosure -RestoreScript $restoreClosure -VerifyScript $verifyClosure
         return [PSCustomObject]@{
             status = if ($transaction.RestoreFailure) { 'RESTORE_FAILED' } elseif ($transaction.ActionFailure) { 'ACTION_FAILED_RESTORED' } else { 'PASS' }
