@@ -195,7 +195,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         RefreshObservationScript = {
             param($capture)
             Get-CvrIdleOperatorFreshObservation -Capture $capture -ExpectedPins $refreshPins
-        }.GetNewClosure()
+        }
         ActionScript = {
             param($context)
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
@@ -254,7 +254,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 trafficStartedUtc = $trafficStartedUtc
                 trafficCompletedUtc = $trafficCompletedUtc
             }
-        }.GetNewClosure()
+        }
         CandidateCheckScript = {
             param($context,$actionResult)
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
@@ -285,7 +285,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $null = Assert-CvrIdleBaseline @candidateIdleObservation
             $null = Stop-CvrRunnerRuntime
             return [bool]$true
-        }.GetNewClosure()
+        }
         RestoreScript = {
             param($context,$actionResult)
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
@@ -295,14 +295,14 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $expectedServiceExecutableDirectory = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'clash-verge-service\bin'))
             $restoreErrors = [Collections.Generic.List[string]]::new()
             $restoreState = [PSCustomObject]@{ recoveryVerificationErrorType=$null }
-            $stopScript = { Stop-CvrRunnerRuntime }.GetNewClosure()
+            $stopScript = { Stop-CvrRunnerRuntime }
 
             $installRestore = {
                 try {
                     $installRecovered = Invoke-CvrInstaller -Version '2.5.8' -Arguments @('/S','/P','/UPDATE','/NS') -PreserveCorePair
                     if ([IO.Path]::GetFullPath($installRecovered) -ine $installDirectory) { throw 'install-directory' }
                 } catch { $restoreErrors.Add('installer:' + $_.Exception.GetBaseException().GetType().Name) }
-            }.GetNewClosure()
+            }
             $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $installRestore
 
             $preimageRestore = {
@@ -334,7 +334,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 } else {
                     $restoreState.recoveryVerificationErrorType = 'PreimageRestoreIncomplete'
                 }
-            }.GetNewClosure()
+            }
             $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore
 
             $finalRestore = {
@@ -374,13 +374,13 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 if ($restoreState.recoveryVerificationErrorType) { $restoreErrors.Add('recovery-verification:' + $restoreState.recoveryVerificationErrorType) }
                 if ($restoreErrors.Count) { throw ('RestoreVerificationFailure:' + ($restoreErrors -join ',')) }
                 return $restored
-            }.GetNewClosure()
+            }
             return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore
-        }.GetNewClosure()
+        }
         VerifyScript = {
             param($context,$restored,$actionResult)
             return Assert-CvrIdlePackagedRestoreState -Context $context -Restored $restored
-        }.GetNewClosure()
+        }
     }
     $targetTransactionResult = Invoke-CvrIdlePreflightTargetTransaction @targetTransactionArguments
     return [PSCustomObject]@{
