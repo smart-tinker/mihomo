@@ -444,7 +444,7 @@ function New-CvrIdleOperatorOutcome {
     if ($ReceiptId) { $value.receiptId = $ReceiptId }
     if ($PlanSha256) { $value.planSha256 = $PlanSha256 }
     if ($SourceManifestSha256) { $value.sourceManifestSha256 = $SourceManifestSha256 }
-    if ($FailureStage -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation')) { $value.failureStage = $FailureStage }
+    if ($FailureStage -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation','rollback-paths','rollback-legacy-state','rollback-gui-preimage','rollback-service-preimage','rollback-target-capture','rollback-state-validation')) { $value.failureStage = $FailureStage }
     if ($FailureType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $value.failureType = $FailureType }
     if ($FailureCause -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core(?:-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-f]{8})?)$') { $value.failureCause = $FailureCause }
     if ($FailureLine -ge 1 -and $FailureLine -le 999999) { $value.failureLine = $FailureLine }
@@ -638,6 +638,7 @@ function Invoke-CvrIdleCaptureOperator {
         } catch {
             return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'REFUSED' -Reason 'not-idle') }
         }
+        $rollbackStage = 'rollback-paths'
         try {
             $installDirectory = [IO.Path]::GetFullPath([IO.Path]::GetDirectoryName([string]$capture.pinnedFiles.gui258))
             $programData = [IO.Path]::GetFullPath([string]$env:ProgramData)
@@ -653,6 +654,7 @@ function Invoke-CvrIdleCaptureOperator {
                     throw 'rollback service executable reparse path'
                 }
             }
+            $rollbackStage = 'rollback-legacy-state'
             $legacySnapshot = Get-CvrLegacyState
             $legacyState = [ordered]@{
                 files = @($legacySnapshot.files | ForEach-Object {
@@ -662,11 +664,15 @@ function Invoke-CvrIdleCaptureOperator {
                     [ordered]@{ hive=[string]$_.hive; name=[string]$_.name; present=[bool]$_.present; kind=$_.kind; data=$_.data }
                 })
             }
+            $rollbackStage = 'rollback-gui-preimage'
+            $guiPreimage = Save-CvrIdleFilePreimageBackup -Root $local -Role 'gui' -SourcePath ([string]$capture.pinnedFiles.gui258) -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$pins.gui258)
+            $rollbackStage = 'rollback-service-preimage'
+            $servicePreimage = Save-CvrIdleFilePreimageBackup -Root $local -Role 'service-exe' -SourcePath ([string]$capture.pinnedFiles.serviceExe258) -ExpectedDirectory $ExpectedServiceExecutableDirectory -ExpectedSha256 ([string]$pins.serviceExe258)
             $rollbackState = [ordered]@{
                 schemaVersion = 1
                 installDirectory = $installDirectory
-                gui = Save-CvrIdleFilePreimageBackup -Root $local -Role 'gui' -SourcePath ([string]$capture.pinnedFiles.gui258) -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$pins.gui258)
-                serviceExe = Save-CvrIdleFilePreimageBackup -Root $local -Role 'service-exe' -SourcePath ([string]$capture.pinnedFiles.serviceExe258) -ExpectedDirectory $ExpectedServiceExecutableDirectory -ExpectedSha256 ([string]$pins.serviceExe258)
+                gui = $guiPreimage
+                serviceExe = $servicePreimage
                 legacyState = $legacyState
                 observer = [ordered]@{
                     ownerSid = [string]$request.Observer.ExpectedOwnerSid
@@ -676,11 +682,257 @@ function Invoke-CvrIdleCaptureOperator {
                 }
             }
             $null = $capture | Add-Member -MemberType NoteProperty -Name 'rollbackState' -Value $rollbackState
+            $rollbackStage = 'rollback-target-capture'
             $null = Assert-CvrIdleTargetCapture -Capture $capture -ExpectedTargetIdentity ([string]$request.ExpectedTargetIdentity) -ExpectedPins $pins
+            $rollbackStage = 'rollback-state-validation'
             $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $pins -ExpectedLocalRoot $local
         } catch {
-            $reason = if ($_.Exception.Message -match 'pin|pinned input') { 'pin-drift' } else { 'rollback-state' }
-            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason) }
+            $failure = $_
+            $reason = if ($failure.Exception.Message -match 'pin|pinned input') { 'pin-drift' } else { 'rollback-state' }
+            $failureType = 'unknown'
+            if ($failure.Exception) {
+                $candidateType = [string]$failure.Exception.GetBaseException().GetType().Name
+                if ($candidateType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}
+        $capture.capturedAtUtc = $capture.capturedAtUtc.ToString('o')
+        $writerRequest = [ordered]@{
+            Capture = $capture
+            ExpectedTargetIdentity = [string]$request.ExpectedTargetIdentity
+            ExpectedPins = $pins
+            PackageRoot = $root
+            ExpectedStageRoot = $root
+            ExpectedPackageManifestSha256 = $ExpectedPackageManifestSha256.ToLowerInvariant()
+        }
+        $writer = Join-Path $root 'tools\network-lab\windows_idle_preflight_package_writer.ps1'
+        $stage = 'capture'
+        $captureChild = Invoke-CvrIdleOperatorChild -ScriptPath $writer -Arguments @('-Mode','Capture') -Request $writerRequest -TimeoutSeconds 60 -WorkingDirectory $root
+        if ($captureChild.ExitCode -ne 0 -or -not [string]::IsNullOrEmpty($captureChild.StdErr)) {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'REFUSED' -Reason 'capture-rejected') }
+        }
+        $captureResult = ConvertFrom-Json -InputObject $captureChild.StdOut -ErrorAction Stop
+        $captureDirectory = [IO.Path]::GetFullPath([string]$captureResult.CaptureDirectory)
+        $receiptPath = [IO.Path]::GetFullPath([string]$captureResult.ReceiptPath)
+        if ([IO.Path]::GetDirectoryName($captureDirectory) -ine $local -or
+            [IO.Path]::GetFileName($captureDirectory) -notmatch '^capture-idle-[0-9a-f]{32}$' -or
+            $receiptPath -ine [IO.Path]::GetFullPath((Join-Path $captureDirectory 'capture.json'))) {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'capture-record') }
+        }
+        $planRequest = [ordered]@{}
+        foreach ($key in $writerRequest.Keys) { $planRequest[$key] = $writerRequest[$key] }
+        $planRequest.CaptureDirectory = $captureDirectory
+        $planRequest.ReceiptPath = $receiptPath
+        $stage = 'plan'
+        $planChild = Invoke-CvrIdleOperatorChild -ScriptPath $writer -Arguments @('-Mode','Plan') -Request $planRequest -TimeoutSeconds 60 -WorkingDirectory $root
+        if ($planChild.ExitCode -ne 0 -or -not [string]::IsNullOrEmpty($planChild.StdErr)) {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'REFUSED' -Reason 'plan-rejected') }
+        }
+        $planResult = ConvertFrom-Json -InputObject $planChild.StdOut -ErrorAction Stop
+        $planPath = [IO.Path]::GetFullPath([string]$planResult.PlanPath)
+        $planDirectory = [IO.Path]::GetDirectoryName($planPath)
+        $planSha = [string]$planResult.PlanSha256
+        if ([IO.Path]::GetDirectoryName($planDirectory) -ine $local -or
+            [IO.Path]::GetFileName($planDirectory) -notmatch '^prepared-idle-[0-9a-f]{32}$' -or
+            [IO.Path]::GetFileName($planPath) -cne 'plan.json' -or
+            $planSha -notmatch '^[0-9a-f]{64}$') {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'plan-record') }
+        }
+
+        $stage = 'preflight'
+        $preflightScript = Join-Path $root 'tools\network-lab\windows_idle_preflight.ps1'
+        $preflightChild = Invoke-CvrIdleOperatorChild -ScriptPath $preflightScript -Arguments @(
+            '-PlanPath',$planPath,
+            '-ExpectedPlanSha256',$planSha,
+            '-ExpectedStageRoot',$root,
+            '-ExpectedPackageManifestSha256',$ExpectedPackageManifestSha256.ToLowerInvariant(),
+            '-TimeoutSeconds',[string]$TimeoutSeconds
+        ) -TimeoutSeconds ($TimeoutSeconds + 60) -WorkingDirectory $root
+        $preflight = $null
+        try { $preflight = ConvertFrom-Json -InputObject $preflightChild.StdOut -ErrorAction Stop } catch {}
+        if ($null -eq $preflight -or
+            [string]$preflight.result -notin @('PASS','FAIL','TIMEOUT') -or
+            [int]$preflight.exitCode -notin @(0,1,124) -or
+            $preflight.timedOut -isnot [bool] -or
+            $preflight.childStopped -isnot [bool] -or $preflight.childStopped -cne $true -or
+            ([string]$preflight.result -ceq 'PASS' -and ([int]$preflight.exitCode -ne 0 -or $preflight.timedOut)) -or
+            ([string]$preflight.result -ceq 'FAIL' -and ([int]$preflight.exitCode -ne 1 -or $preflight.timedOut)) -or
+            ([string]$preflight.result -ceq 'TIMEOUT' -and ([int]$preflight.exitCode -ne 124 -or -not $preflight.timedOut)) -or
+            [string]$preflight.planSha256 -ine $planSha -or
+            [string]$preflight.sourceManifestSha256 -ine $ExpectedPackageManifestSha256 -or
+            [string]$preflight.receiptId -notmatch '^[0-9a-f]{32}$' -or
+            [string]$preflightChild.StdOut -match [regex]::Escape($root) -or
+            [string]$preflightChild.StdErr -match [regex]::Escape($root)) {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'preflight-record') }
+        }
+        if ([int]$preflightChild.ExitCode -ne [int]$preflight.exitCode) {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'preflight-exit') }
+        }
+        $resultDirectory = Join-Path $local ('preflight-idle-' + [string]$preflight.receiptId)
+        $resultPath = Join-Path $resultDirectory 'result.json'
+        $null = Assert-CvrIdleCaptureAcl -Path $resultDirectory -Directory
+        $null = Assert-CvrIdleCaptureAcl -Path $resultPath
+        if ((Get-Item -LiteralPath $resultPath -Force -ErrorAction Stop).Length -gt 4096) {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'preflight-size') }
+        }
+        $stored = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($resultPath, [Text.UTF8Encoding]::new($false, $true))) -ErrorAction Stop
+        if ([string]$stored.result -cne [string]$preflight.result -or
+            [int]$stored.exitCode -ne [int]$preflight.exitCode -or
+            $stored.timedOut -cne $preflight.timedOut -or
+            $stored.childStopped -cne $preflight.childStopped -or
+            [string]$stored.childExitCode -cne [string]$preflight.childExitCode -or
+            [string]$stored.planSha256 -ine $planSha -or
+            [string]$stored.sourceManifestSha256 -ine $ExpectedPackageManifestSha256) {
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'preflight-receipt') }
+        }
+        $stage = 'post-preflight-observation'
+        $freshObservation = Get-CvrIdleOperatorFreshObservation -Capture $capture -ExpectedPins $pins
+        $null = Assert-CvrIdleFreshObservation -Capture $capture -Fresh $freshObservation -RequireSameServicePid
+        $public = New-CvrIdleOperatorOutcome -Status 'COMPLETE' -Reason 'preflight-complete' -Result ([string]$preflight.result) -ExitCode ([int]$preflight.exitCode) -TimedOut ([bool]$preflight.timedOut) -ChildStopped ([bool]$preflight.childStopped) -ChildExitCode $preflight.childExitCode -ReceiptId ([string]$preflight.receiptId) -PlanSha256 $planSha -SourceManifestSha256 ([string]$preflight.sourceManifestSha256)
+        return [PSCustomObject]@{
+            Public = $public
+            CaptureDirectory = $captureDirectory
+            CaptureReceiptPath = $receiptPath
+            PlanPath = $planPath
+            PreflightReceiptPath = $resultPath
+            PreflightDocument = $preflight
+        }
+    } catch {
+        $reason = 'operator-error'
+        if ($stage -eq 'observe') { $reason = 'unknown-unavailable' }
+        elseif ($stage -eq 'binding') { $reason = 'stage-binding' }
+        elseif ($stage -eq 'capture-guard') { $reason = 'capture-guard' }
+        elseif ($stage -eq 'capture') { $reason = 'capture-failed' }
+        elseif ($stage -eq 'plan') { $reason = 'plan-failed' }
+        elseif ($stage -eq 'preflight') { $reason = 'preflight-unknown' }
+        elseif ($stage -eq 'post-preflight-observation') { $reason = 'fresh-observation' }
+        $failure = $_
+        $failureType = 'unknown'
+        if ($failure.Exception) {
+            $candidateType = [string]$failure.Exception.GetBaseException().GetType().Name
+            if ($candidateType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = $candidateType }
+        }
+        $failureLine = 0
+        if ($failure.InvocationInfo) {
+            $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
+            if ($candidateLine -ge 1 -and $candidateLine -le 999999) { $failureLine = $candidateLine }
+        }
+        $failureCause = ''
+        if ($failure.Exception -and $failure.Exception.Message -cmatch '^Idle capture ACL validation failed: (item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule)\.$') {
+            $failureCause = [string]$Matches[1]
+        }
+        $public = New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage $stage -FailureType $failureType -FailureCause $failureCause -FailureLine $failureLine
+        return [PSCustomObject]@{ Public = $public }
+    } finally {
+        if ($binding -and $binding.OpenFiles) {
+            foreach ($handle in @($binding.OpenFiles)) { if ($handle) { try { $handle.Dispose() } catch {} } }
+        }
+        foreach ($handle in $scriptLocks) { if ($handle) { try { $handle.Dispose() } catch {} } }
+        if ($seedHandle) { try { $seedHandle.Dispose() } catch {} }
+        if ($manifestHandle) { try { $manifestHandle.Dispose() } catch {} }
+    }
+}
+
+function Get-CvrIdleOperatorFailureSummary {
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)][object]$Child)
+
+    $summary = [ordered]@{
+        status = 'unknown'
+        reason = 'unknown'
+        result = 'unknown'
+        resultExit = 'unknown'
+        timedOut = 'unknown'
+        childStopped = 'unknown'
+        childExit = 'unknown'
+        processExit = 'unknown'
+        stderrPresent = 'unknown'
+        failureStage = 'unknown'
+        failureType = 'unknown'
+        failureCause = 'unknown'
+        failureLine = 'unknown'
+    }
+    $processExit = $Child.PSObject.Properties['ExitCode']
+    if ($processExit -and
+        ($processExit.Value -is [int] -or $processExit.Value -is [long]) -and
+        [long]$processExit.Value -ge -999 -and [long]$processExit.Value -le 999) {
+        $summary.processExit = [string]$processExit.Value
+    }
+    $stderr = $Child.PSObject.Properties['StdErr']
+    if ($stderr -and $stderr.Value -is [string]) {
+        $summary.stderrPresent = if ([string]::IsNullOrEmpty([string]$stderr.Value)) { 'false' } else { 'true' }
+    }
+
+    $stdout = $Child.PSObject.Properties['StdOut']
+    if ($stdout -and $stdout.Value -is [string] -and $stdout.Value.Length -le 4096) {
+        $public = $null
+        try { $public = ConvertFrom-Json -InputObject $stdout.Value -ErrorAction Stop } catch {}
+        if ($public -is [PSCustomObject]) {
+            $property = $public.PSObject.Properties['status']
+            if ($property -and $property.Value -is [string] -and $property.Value -cin @('COMPLETE', 'INCOMPLETE', 'REFUSED')) {
+                $summary.status = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['reason']
+            if ($property -and $property.Value -is [string] -and $property.Value -match '^[a-z][a-z0-9-]{0,63}$') {
+                $summary.reason = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['result']
+            if ($property -and $property.Value -is [string] -and $property.Value -cin @('PASS', 'FAIL', 'TIMEOUT', 'UNKNOWN')) {
+                $summary.result = [string]$property.Value
+            }
+            foreach ($field in @('exitCode', 'childExitCode')) {
+                $property = $public.PSObject.Properties[$field]
+                if ($property -and
+                    ($property.Value -is [int] -or $property.Value -is [long]) -and
+                    [long]$property.Value -ge -999 -and [long]$property.Value -le 999) {
+                    if ($field -ceq 'exitCode') { $summary.resultExit = [string]$property.Value }
+                    else { $summary.childExit = [string]$property.Value }
+                }
+            }
+            foreach ($field in @('timedOut', 'childStopped')) {
+                $property = $public.PSObject.Properties[$field]
+                if ($property -and $property.Value -is [bool]) {
+                    $summary[$field] = if ($property.Value) { 'true' } else { 'false' }
+                }
+            }
+            $property = $public.PSObject.Properties['failureStage']
+            if ($property -and $property.Value -is [string] -and
+                $property.Value -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation','rollback-paths','rollback-legacy-state','rollback-gui-preimage','rollback-service-preimage','rollback-target-capture','rollback-state-validation')) {
+                $summary.failureStage = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['failureType']
+            if ($property -and $property.Value -is [string] -and $property.Value -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') {
+                $summary.failureType = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['failureCause']
+            if ($property -and $property.Value -is [string] -and
+                $property.Value -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core(?:-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-f]{8})?)$') {
+                $summary.failureCause = [string]$property.Value
+            }
+            $property = $public.PSObject.Properties['failureLine']
+            if ($property -and
+                ($property.Value -is [int] -or $property.Value -is [long]) -and
+                [long]$property.Value -ge 1 -and [long]$property.Value -le 999999) {
+                $summary.failureLine = [string]$property.Value
+            }
+        }
+    }
+
+    $parts = foreach ($key in $summary.Keys) { "$key=$($summary[$key])" }
+    return ($parts -join ' ')
+}
+
+if ($MyInvocation.InvocationName -ne '.') {
+    $result = Invoke-CvrIdleCaptureOperator -StageRoot $StageRoot -ExpectedPackageManifestSha256 $ExpectedPackageManifestSha256 -RequestPath $RequestPath -TimeoutSeconds $TimeoutSeconds
+    [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    [Console]::Out.WriteLine((ConvertTo-Json -InputObject $result.Public -Depth 4 -Compress -ErrorAction Stop))
+    exit ([int]$result.Public.exitCode)
+}
+) { $failureType = $candidateType }
+            }
+            $failureLine = 0
+            if ($failure.InvocationInfo) {
+                $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
+                if ($candidateLine -ge 1 -and $candidateLine -le 999999) { $failureLine = $candidateLine }
+            }
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage $rollbackStage -FailureType $failureType -FailureLine $failureLine) }
         }
         $capture.capturedAtUtc = $capture.capturedAtUtc.ToString('o')
         $writerRequest = [ordered]@{
@@ -883,7 +1135,7 @@ function Get-CvrIdleOperatorFailureSummary {
             }
             $property = $public.PSObject.Properties['failureStage']
             if ($property -and $property.Value -is [string] -and
-                $property.Value -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation')) {
+                $property.Value -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation','rollback-paths','rollback-legacy-state','rollback-gui-preimage','rollback-service-preimage','rollback-target-capture','rollback-state-validation')) {
                 $summary.failureStage = [string]$property.Value
             }
             $property = $public.PSObject.Properties['failureType']

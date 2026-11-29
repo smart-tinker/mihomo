@@ -17,6 +17,13 @@ $diagnosticChild = [PSCustomObject]@{
 $diagnostic = Get-CvrIdleOperatorFailureSummary -Child $diagnosticChild
 Assert-PreflightTest ($diagnostic -ceq 'status=INCOMPLETE reason=fresh-observation result=UNKNOWN resultExit=2 timedOut=false childStopped=true childExit=0 processExit=2 stderrPresent=true failureStage=post-preflight-observation failureType=RuntimeException failureCause=rule-count failureLine=123') 'Idle operator failure summary must expose only safe stage, type, and line fields.'
 Assert-PreflightTest ($diagnostic -notmatch 'SYNTHETIC_PRIVATE') 'Idle operator failure summary must not expose raw output.'
+$rollbackDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@{
+    ExitCode = 2
+    StdOut = '{"status":"INCOMPLETE","reason":"rollback-state","failureStage":"rollback-service-preimage","failureType":"IOException","failureLine":77,"failureMessage":"SYNTHETIC_PRIVATE_ERROR"}'
+    StdErr = ''
+})
+Assert-PreflightTest ($rollbackDiagnostic -ceq 'status=INCOMPLETE reason=rollback-state result=unknown resultExit=unknown timedOut=unknown childStopped=unknown childExit=unknown processExit=2 stderrPresent=false failureStage=rollback-service-preimage failureType=IOException failureCause=unknown failureLine=77') 'Rollback failure summary must retain only its allowlisted stage, type, and line.'
+Assert-PreflightTest ($rollbackDiagnostic -notmatch 'SYNTHETIC_PRIVATE') 'Rollback failure summary must not expose raw error text.'
 
 $aclCodeDiagnostic = Get-CvrIdleOperatorFailureSummary -Child ([PSCustomObject]@{
     ExitCode = 2
