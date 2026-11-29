@@ -104,6 +104,20 @@ function Get-CvrIdleOperatorWindowsSnapshot {
     }
 }
 
+function Get-CvrIdleOperatorFileSha256([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
+}
+
 function ConvertTo-CvrIdleOperatorObservation {
     param(
         [Parameter(Mandatory = $true)][object]$Snapshot,
@@ -224,7 +238,7 @@ function ConvertTo-CvrIdleOperatorObservation {
     $programFilesPath = [string]$capture.corePair.programFiles.path
     $serviceCorePath = [string]$capture.corePair.service.path
     try {
-        $programFilesSha = (Get-FileHash -LiteralPath $programFilesPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        $programFilesSha = Get-CvrIdleOperatorFileSha256 -Path $programFilesPath
     } catch {
         $readError = $_.Exception.GetBaseException()
         $readType = $readError.GetType().Name
@@ -233,7 +247,7 @@ function ConvertTo-CvrIdleOperatorObservation {
         throw "CVR_CAPTURE_UNKNOWN:pin-read-program-files-core-$readType-$readHresult"
     }
     try {
-        $serviceCoreSha = (Get-FileHash -LiteralPath $serviceCorePath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        $serviceCoreSha = Get-CvrIdleOperatorFileSha256 -Path $serviceCorePath
     } catch {
         $readError = $_.Exception.GetBaseException()
         $readType = $readError.GetType().Name
