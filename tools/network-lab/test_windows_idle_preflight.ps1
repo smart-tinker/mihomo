@@ -271,7 +271,8 @@ function Assert-CaptureOperatorResponse(
         [string]$result.reason -ceq $ExpectedReason
     ) ('Capture operator did not return the expected ' + $ExpectedStatus + '/' + $ExpectedReason +
         ' status. Observed status=' + $observedStatus + ' reason=' + $observedReason +
-        ' resultExit=' + $reportedExit + ' processExit=' + $processExit + '.')
+        ' resultExit=' + $reportedExit + ' processExit=' + $processExit + ' ' +
+        (Get-CvrIdleOperatorFailureSummary -Child $Invocation) + '.')
     Assert-PreflightTest (
         -not $Invocation.StdOut.Contains($StageRoot) -and
         -not $Invocation.StdErr.Contains($StageRoot) -and

@@ -967,8 +967,10 @@ function Save-CvrIdleFilePreimageBackup {
     $source = [IO.Path]::GetFullPath($SourcePath)
     $install = [IO.Path]::GetFullPath($ExpectedDirectory)
     $directory = $null
+    $failureStage = 'capture-acl'
     try {
         $null = Assert-CvrIdleCaptureAcl -Path $rootPath -Directory
+        $failureStage = 'source-validate'
         $sourceItem = Get-Item -LiteralPath $source -Force -ErrorAction Stop
         if ($sourceItem.PSIsContainer -or
             (([int]$sourceItem.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
@@ -976,10 +978,12 @@ function Save-CvrIdleFilePreimageBackup {
             [IO.Path]::GetFileName($source) -notmatch '^[A-Za-z0-9_. -]{1,120}\.exe$') {
             throw 'source'
         }
+        $failureStage = 'source-read'
         $sourceAcl = Get-Acl -LiteralPath $source -ErrorAction Stop
         $sourceSddl = [string]$sourceAcl.Sddl
         if ([string]::IsNullOrWhiteSpace($sourceSddl)) { throw 'source acl' }
 
+        $failureStage = 'source-read'
         $input = [IO.File]::Open($source, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
         try {
             $hasher = [Security.Cryptography.SHA256]::Create()
@@ -989,14 +993,17 @@ function Save-CvrIdleFilePreimageBackup {
             if ($actualSha -ine $ExpectedSha256.ToLowerInvariant()) { throw 'source hash' }
             $input.Position = 0
 
+            $failureStage = 'backup-create'
             $directory = Join-Path $rootPath ('stcvrc-idle-preimage-' + $Role + '-' + [Guid]::NewGuid().ToString('N'))
             if (Test-Path -LiteralPath $directory) { throw 'preexisting backup' }
             $null = New-Item -ItemType Directory -Path $directory -ErrorAction Stop
             $null = Set-CvrIdleCaptureAcl -Path $directory -Directory
             $backup = Join-Path $directory ([IO.Path]::GetFileName($source))
+            $failureStage = 'backup-create'
             $create = [IO.File]::Open($backup, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
             $create.Dispose()
             $null = Set-CvrIdleCaptureAcl -Path $backup
+            $failureStage = 'backup-write'
             $output = [IO.File]::Open($backup, [IO.FileMode]::Open, [IO.FileAccess]::Write, [IO.FileShare]::None)
             try {
                 $input.CopyTo($output)
@@ -1004,7 +1011,9 @@ function Save-CvrIdleFilePreimageBackup {
             } finally { $output.Dispose() }
         } finally { $input.Dispose() }
 
+        $failureStage = 'backup-verify'
         $backupSha = (Get-FileHash -LiteralPath $backup -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        $failureStage = 'backup-acl'
         $backupSddl = [string](Get-Acl -LiteralPath $backup -ErrorAction Stop).Sddl
         $directorySddl = [string](Get-Acl -LiteralPath $directory -ErrorAction Stop).Sddl
         if ($backupSha -ine $ExpectedSha256.ToLowerInvariant()) { throw 'backup hash' }
@@ -1025,7 +1034,11 @@ function Save-CvrIdleFilePreimageBackup {
         if ($directory -and (Test-Path -LiteralPath $directory -PathType Container)) {
             Remove-Item -LiteralPath $directory -Recurse -Force -ErrorAction SilentlyContinue
         }
-        throw 'Idle executable preimage backup could not be created.'
+        $failure = $_.Exception.GetBaseException()
+        $failureType = [string]$failure.GetType().Name
+        if ($failureType -notmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = 'Exception' }
+        $failureHresult = '0x{0:x8}' -f ([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$failure.HResult), 0))
+        throw ('Idle executable preimage backup could not be created (stage={0} type={1} hresult={2}).' -f $failureStage, $failureType, $failureHresult)
     }
 }
 

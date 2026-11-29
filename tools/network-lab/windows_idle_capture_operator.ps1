@@ -446,7 +446,7 @@ function New-CvrIdleOperatorOutcome {
     if ($SourceManifestSha256) { $value.sourceManifestSha256 = $SourceManifestSha256 }
     if ($FailureStage -cin @('stage','binding','observe','capture-guard','capture','plan','preflight','post-preflight-observation','rollback-paths','rollback-legacy-state','rollback-gui-preimage','rollback-service-preimage','rollback-target-capture','rollback-state-validation')) { $value.failureStage = $FailureStage }
     if ($FailureType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $value.failureType = $FailureType }
-    if ($FailureCause -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core(?:-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-f]{8})?)$') { $value.failureCause = $FailureCause }
+    if ($FailureCause -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core(?:-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-f]{8})?|file-preimage-(?:capture-acl|source-validate|source-read|backup-create|backup-write|backup-verify|backup-acl)-0x[0-9a-f]{8})$') { $value.failureCause = $FailureCause }
     if ($FailureLine -ge 1 -and $FailureLine -le 999999) { $value.failureLine = $FailureLine }
     return [PSCustomObject]$value
 }
@@ -690,16 +690,22 @@ function Invoke-CvrIdleCaptureOperator {
             $failure = $_
             $reason = if ($failure.Exception.Message -match 'pin|pinned input') { 'pin-drift' } else { 'rollback-state' }
             $failureType = 'unknown'
+            $failureCause = 'unknown'
             if ($failure.Exception) {
                 $candidateType = [string]$failure.Exception.GetBaseException().GetType().Name
                 if ($candidateType -cmatch '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = $candidateType }
+                $diagnostic = [regex]::Match([string]$failure.Exception.Message, '^Idle executable preimage backup could not be created \(stage=(capture-acl|source-validate|source-read|backup-create|backup-write|backup-verify|backup-acl) type=([A-Za-z][A-Za-z0-9]{0,63}) hresult=(0x[0-9a-f]{8})\)\.$')
+                if ($diagnostic.Success) {
+                    $failureType = $diagnostic.Groups[2].Value
+                    $failureCause = ('file-preimage-{0}-{1}' -f $diagnostic.Groups[1].Value, $diagnostic.Groups[3].Value)
+                }
             }
             $failureLine = 0
             if ($failure.InvocationInfo) {
                 $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
                 if ($candidateLine -ge 1 -and $candidateLine -le 999999) { $failureLine = $candidateLine }
             }
-            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage $rollbackStage -FailureType $failureType -FailureLine $failureLine) }
+            return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason $reason -FailureStage $rollbackStage -FailureType $failureType -FailureCause $failureCause -FailureLine $failureLine) }
         }
         $capture.capturedAtUtc = $capture.capturedAtUtc.ToString('o')
         $writerRequest = [ordered]@{
@@ -911,7 +917,7 @@ function Get-CvrIdleOperatorFailureSummary {
             }
             $property = $public.PSObject.Properties['failureCause']
             if ($property -and $property.Value -is [string] -and
-                $property.Value -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core(?:-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-f]{8})?)$') {
+                $property.Value -cmatch '^(item-read|object|acl-read(?:-0x[0-9a-f]{8}|-[A-Za-z][A-Za-z0-9_]{0,31}-[A-Za-z][A-Za-z0-9_]{0,63}-0x[0-9a-f]{8})?|owner|inheritance|rule-read|rule-count|rule|pin-read-(?:program-files|service)-core(?:-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-f]{8})?|file-preimage-(?:capture-acl|source-validate|source-read|backup-create|backup-write|backup-verify|backup-acl)-0x[0-9a-f]{8})$') {
                 $summary.failureCause = [string]$property.Value
             }
             $property = $public.PSObject.Properties['failureLine']
