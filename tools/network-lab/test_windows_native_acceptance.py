@@ -791,7 +791,7 @@ class NativeWindowsAcceptanceContract(unittest.TestCase):
             "Get-CvrIdlePackageStageBinding",
             "ExpectedPackageManifestSha256",
             "ExpectedPlanSha256 = $ExpectedPlanSha256",
-            "ExpectedPins = $expectedPins",
+            "ExpectedPins = $normalizedExpectedPins",
             "RefreshObservationScript = {",
         ):
             with self.subTest(smoke_assertion=assertion):
