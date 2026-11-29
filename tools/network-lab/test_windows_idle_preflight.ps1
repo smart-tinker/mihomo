@@ -1918,19 +1918,7 @@ exit ([int]$operatorExitCode)
     $failureLine = 'unknown'
     try {
         $candidateType = [string]$failure.Exception.GetType().Name
-        if ($candidateType -match '^[A-Za-z][A-Za-z0-9]{0,63}    } finally {
-        try {
-            if (Test-Path -LiteralPath $fixtureRoot -PathType Container) {
-                Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop
-            }
-        } finally {
-            $env:APPDATA = $originalAppData
-            $env:ProgramData = $originalProgramData
-        }
-    }
-}
-Write-Output 'Windows public Capture/Plan/Preflight operator passed synthetic owner, service, alpha-core, stage-pin, idle, receipt-schema, restore, reparse, drift, refusal, and cleanup checks.'
-) { $failureType = $candidateType }
+        if ($candidateType -match '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = $candidateType }
         $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
         if ($candidateLine -ge 1 -and $candidateLine -le 2500) {
             $failureLine = [string]$candidateLine
