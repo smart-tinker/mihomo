@@ -139,11 +139,12 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
     if ($null -eq $NativeIntervals) { $NativeIntervals = [Collections.Generic.List[object]]::new() }
     if ($null -eq $PhaseBoundaries) { $PhaseBoundaries = [Collections.Generic.List[object]]::new() }
 
-    $stageRoot = [IO.Path]::GetFullPath($ExpectedStageRoot)
-    $binding = Get-CvrIdlePackageStageBinding -StageRoot $stageRoot -ExpectedStageRoot $stageRoot -ExpectedPackageManifestSha256 $ExpectedPackageManifestSha256
+    $verifiedStageRoot = [IO.Path]::GetFullPath($ExpectedStageRoot)
+    $verifiedPackageManifestSha256 = [string]$ExpectedPackageManifestSha256
+    $binding = Get-CvrIdlePackageStageBinding -StageRoot $verifiedStageRoot -ExpectedStageRoot $verifiedStageRoot -ExpectedPackageManifestSha256 $verifiedPackageManifestSha256
     try {
-        if ($binding.SourceManifestSha256 -ine $ExpectedPackageManifestSha256) { throw 'Verified target operator stage binding changed.' }
-        $manifestPath = Join-Path $stageRoot 'source-manifest.json'
+        if ($binding.SourceManifestSha256 -ine $verifiedPackageManifestSha256) { throw 'Verified target operator stage binding changed.' }
+        $manifestPath = Join-Path $verifiedStageRoot 'source-manifest.json'
         $manifest = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($manifestPath, [Text.UTF8Encoding]::new($false, $true))) -ErrorAction Stop
         foreach ($name in @(
             'windows_core_preimage_paths.ps1',
@@ -151,15 +152,13 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             'windows_legacy_state_transaction.ps1',
             'windows_idle_transaction.ps1',
             'windows_idle_capture_operator.ps1',
-            'windows_idle_preflight_package_writer.ps1',
-            'windows_idle_preflight.ps1',
             'windows_idle_target_runtime.ps1'
         )) {
             $relative = 'tools/network-lab/' + $name
             if (@($manifest.files | Where-Object { [string]$_.path -ceq $relative }).Count -ne 1) {
                 throw 'Verified target operator dependency is absent or duplicated in the source manifest.'
             }
-            $path = Join-Path $stageRoot ('tools\network-lab\' + $name)
+            $path = Join-Path $verifiedStageRoot ('tools\network-lab\' + $name)
             $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
             if ($item.PSIsContainer -or (([int]$item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) {
                 throw 'Verified target operator dependency is not a regular stage file.'
@@ -189,8 +188,8 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         PlanPath = $PlanPath
         PreflightReceiptPath = $PreflightReceiptPath
         ExpectedPlanSha256 = $ExpectedPlanSha256
-        ExpectedStageRoot = $stageRoot
-        ExpectedPackageManifestSha256 = $ExpectedPackageManifestSha256
+        ExpectedStageRoot = $verifiedStageRoot
+        ExpectedPackageManifestSha256 = $verifiedPackageManifestSha256
         ExpectedTargetIdentity = $ExpectedTargetIdentity
         ExpectedPins = $expectedPins
         RefreshObservationScript = {
