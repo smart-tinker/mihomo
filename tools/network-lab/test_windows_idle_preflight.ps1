@@ -544,20 +544,6 @@ try {
     $serviceExePath = Join-Path $serviceExeDirectory 'clash-verge-service.exe'
     Write-PreflightTestFile -Path $guiPath -Bytes $pinBytes.gui258 -Protected
     Write-PreflightTestFile -Path $serviceExePath -Bytes $pinBytes.serviceExe258 -Protected
-    $guiSourceShaForLock = (Get-FileHash -LiteralPath $guiPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
-    $guiExclusiveLock = [IO.File]::Open($guiPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
-    try {
-        $backupDiagnostic = $null
-        try {
-            $null = Save-CvrIdleFilePreimageBackup -Root $localRoot -Role 'gui' -SourcePath $guiPath -ExpectedDirectory $programFilesDirectory -ExpectedSha256 $guiSourceShaForLock
-        } catch {
-            $backupDiagnostic = [string]$_.Exception.Message
-        }
-        Assert-PreflightTest ($backupDiagnostic -match '^Idle executable preimage backup could not be created \(stage=source-read type=IOException hresult=0x80070020\)\.$') 'GUI preimage lock failure did not expose the sanitized source-read diagnostic.'
-        Assert-PreflightTest (-not $backupDiagnostic.Contains($guiPath)) 'GUI preimage failure diagnostic exposed a synthetic path.'
-    } finally {
-        $guiExclusiveLock.Dispose()
-    }
     $pinPaths.gui258 = $guiPath
     $pinPaths.serviceExe258 = $serviceExePath
     [IO.File]::WriteAllBytes($programFilesPath, [byte[]]@(2, 5, 8, 4))
@@ -1570,7 +1556,8 @@ exit ([int]$operatorExitCode)
 
     foreach ($coreReadCase in @(
         [PSCustomObject]@{ Name='program-files-core'; Path=$programFilesPath; FailureCause='pin-read-program-files-core-IOException-0x80070020' },
-        [PSCustomObject]@{ Name='service-core'; Path=$serviceCorePath; FailureCause='pin-read-service-core-IOException-0x80070020' }
+        [PSCustomObject]@{ Name='service-core'; Path=$serviceCorePath; FailureCause='pin-read-service-core-IOException-0x80070020' },
+        [PSCustomObject]@{ Name='gui-preimage'; Path=$guiPath; FailureCause='file-preimage-source-read-0x80070020' }
     )) {
         $readLock = [IO.File]::Open($coreReadCase.Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::None)
         try {
@@ -1581,7 +1568,8 @@ exit ([int]$operatorExitCode)
             $readLock.Dispose()
         }
         Assert-CaptureOperatorNoOutput -Before $before -After $after -Reason ($coreReadCase.Name + '-read-lock')
-        Assert-CaptureOperatorResponse -Invocation $invocation -ExpectedStatus 'INCOMPLETE' -ExpectedReason 'unknown-pin-drift' -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
+        $expectedReason = if ($coreReadCase.Name -ceq 'gui-preimage') { 'rollback-state' } else { 'unknown-pin-drift' }
+        Assert-CaptureOperatorResponse -Invocation $invocation -ExpectedStatus 'INCOMPLETE' -ExpectedReason $expectedReason -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
         $expectedCause = [string]$coreReadCase.FailureCause
         $failureSummary = Get-CvrIdleOperatorFailureSummary -Child $invocation
         $documentCause = 'unknown'
@@ -1589,7 +1577,7 @@ exit ([int]$operatorExitCode)
         $observedCause = 'missing'
         if ($invocation.Document) {
             $candidateCause = [string]$invocation.Document.failureCause
-            if ($candidateCause -cmatch '^pin-read-(?:program-files|service)-core-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-fA-F]{8}$') {
+            if ($candidateCause -cmatch '^(?:pin-read-(?:program-files|service)-core-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-fA-F]{8}|file-preimage-source-read-0x[0-9a-fA-F]{8})$') {
                 $observedCause = $candidateCause
             } elseif (-not [string]::IsNullOrEmpty($candidateCause)) {
                 $observedCause = 'noncanonical'
@@ -1597,7 +1585,20 @@ exit ([int]$operatorExitCode)
         }
         $summaryCause = 'unknown'
         if ($failureSummary.Contains('failureCause=' + $expectedCause)) { $summaryCause = $expectedCause }
-        Assert-PreflightTest ($documentCause -ceq $expectedCause -and $summaryCause -ceq $expectedCause) ('A locked ' + $coreReadCase.Name + ' did not retain its safe pin-read category. observedCause=' + $observedCause + ' documentCause=' + $documentCause + ' summaryCause=' + $summaryCause + '.')
+        Assert-PreflightTest ($documentCause -ceq $expectedCause -and $summaryCause -ceq $expectedCause) ('A locked ' + $coreReadCase.Name + ' did not retain its safe file-read category. observedCause=' + $observedCause + ' documentCause=' + $documentCause + ' summaryCause=' + $summaryCause + '.')
+        if ($coreReadCase.Name -ceq 'gui-preimage') {
+            $guiFailure = $invocation.Document
+            $guiStage = if ($guiFailure -and [string]$guiFailure.failureStage -match '^[a-z][a-z0-9-]{0,63}$') { [string]$guiFailure.failureStage } else { 'missing' }
+            $guiType = if ($guiFailure -and [string]$guiFailure.failureType -match '^[A-Za-z][A-Za-z0-9]{0,63}$') { [string]$guiFailure.failureType } else { 'missing' }
+            Assert-PreflightTest (
+                $guiFailure -and
+                $guiFailure.failureStage -ceq 'rollback-gui-preimage' -and
+                $guiFailure.failureType -ceq 'IOException' -and
+                $failureSummary.Contains('failureType=IOException') -and
+                -not $invocation.StdOut.Contains($guiPath) -and
+                -not $invocation.StdErr.Contains($guiPath)
+            ) ('GUI preimage lock outcome must expose a safe stage/type and redact its path. stage=' + $guiStage + ' type=' + $guiType + '.')
+        }
     }
 
     $programFilesOriginalBytes = [IO.File]::ReadAllBytes($programFilesPath)
