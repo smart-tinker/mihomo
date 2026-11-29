@@ -78,6 +78,7 @@ function Assert-IdleTransactionOrder([string[]]$Expected) {
         throw 'Shared idle transaction callback order did not match.'
     }
 }
+function Get-IdleTransactionCallbackMarker { return 'helper-visible' }
 function Write-IdleProtectedBackup([string]$Path, [byte[]]$Bytes) {
     $directory = [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($Path))
     $null = Set-CvrIdleCaptureAcl -Path $directory -Directory
@@ -119,7 +120,17 @@ Assert-IdleTransactionOrder @('capture')
 $script:idleTransactionEvents.Clear()
 $actionException = $null
 try {
-    $failure = Invoke-CvrIdleTransaction -CaptureScript { $script:idleTransactionEvents.Add('capture'); New-IdleTransactionCapture $false } -ActionScript { param($capture) $script:idleTransactionEvents.Add('action'); throw 'synthetic-action-failure' } -RestoreScript { param($capture) $script:idleTransactionEvents.Add('restore'); 'baseline' } -VerifyScript { param($capture,$restored) $script:idleTransactionEvents.Add('verify'); $true }
+    $capturedCallbackMarker = 'closure-local'
+    $callbackEvents = $script:idleTransactionEvents
+    $actionCallback = {
+        param($capture)
+        $callbackEvents.Add('action')
+        if ($capturedCallbackMarker -cne 'closure-local' -or (Get-IdleTransactionCallbackMarker) -cne 'helper-visible') {
+            throw 'Callback closure lost a local value or helper function.'
+        }
+        throw 'synthetic-action-failure'
+    }.GetNewClosure()
+    $failure = Invoke-CvrIdleTransaction -CaptureScript { $script:idleTransactionEvents.Add('capture'); New-IdleTransactionCapture $false } -ActionScript $actionCallback -RestoreScript { param($capture) $script:idleTransactionEvents.Add('restore'); 'baseline' } -VerifyScript { param($capture,$restored) $script:idleTransactionEvents.Add('verify'); $true }
 } catch {
     $actionException = $_.Exception.Message
 }

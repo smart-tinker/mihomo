@@ -17,8 +17,18 @@ function Invoke-CvrIdleCallback {
         [object[]]$Arguments = @()
     )
     if ($null -eq $FunctionContext) { $FunctionContext = Get-CvrIdleCallbackFunctionContext }
-    $variables = [Collections.Generic.List[System.Management.Automation.PSVariable]]::new()
-    $Callback.InvokeWithContext($FunctionContext, $variables, $Arguments)
+    # Install helpers in the closure module, then invoke normally so terminating errors remain catchable.
+    $callbackModule = $Callback.Module
+    if ($callbackModule -and $FunctionContext.Count -gt 0) {
+        $installFunctions = $callbackModule.NewBoundScriptBlock({
+            param($functions)
+            foreach ($name in $functions.Keys) {
+                $null = Set-Item -LiteralPath ('Function:\script:{0}' -f $name) -Value $functions[$name] -Force -ErrorAction Stop
+            }
+        })
+        & $installFunctions $FunctionContext
+    }
+    & $Callback @Arguments
 }
 
 function Invoke-CvrIdleTransaction {

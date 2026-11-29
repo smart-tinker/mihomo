@@ -335,8 +335,8 @@ class CIContractTests(unittest.TestCase):
         self.assertLess(script.index("$candidateTrafficScript = {"), script.index("Invoke-NativePhase -Phase exercise"))
         self.assertLess(script.index("Invoke-NativePhase -Phase exercise"), script.index("$recoveryVerificationScript = {"))
         self.assertLess(script.index("$recoveryVerificationScript = {"), script.index("Invoke-NativePhase -Phase recovery"))
-        self.assertLess(operator.index("Invoke-CvrInstaller -Version '2.5.10'"), operator.index("& $candidateTrafficScript"))
-        self.assertLess(operator.index("& $candidateTrafficScript"), operator.index("Invoke-CvrInstaller -Version '2.5.8'"))
+        self.assertLess(operator.index("Invoke-CvrInstaller -Version '2.5.10'"), operator.index("Invoke-CvrIdleCallback -Callback $candidateTrafficScript"))
+        self.assertLess(operator.index("Invoke-CvrIdleCallback -Callback $candidateTrafficScript"), operator.index("Invoke-CvrInstaller -Version '2.5.8'"))
     def test_source_job_parses_native_windows_powershell_before_build(self):
         workflow = WORKFLOWS["test.yml"]
         job = workflow.split("\n  source:\n", 1)[1].split("\n  profile-contract:\n", 1)[0]
@@ -758,10 +758,10 @@ class CIContractTests(unittest.TestCase):
         self.assertLess(recovery_callback, recovery_phase)
         self.assertLess(recovery_phase, transaction_call)
         action = operator.index("ActionScript = {")
-        candidate_traffic = operator.index("& $candidateTrafficScript", action)
+        candidate_traffic = operator.index("Invoke-CvrIdleCallback -Callback $candidateTrafficScript", action)
         restore = operator.index("RestoreScript = {", candidate_traffic)
         rollback_installer = operator.index("Invoke-CvrInstaller -Version '2.5.8'", restore)
-        recovery_callback_call = operator.index("& $recoveryVerificationScript", rollback_installer)
+        recovery_callback_call = operator.index("Invoke-CvrIdleCallback -Callback $recoveryVerificationScript", rollback_installer)
         self.assertLess(action, candidate_traffic)
         self.assertLess(candidate_traffic, restore)
         self.assertLess(restore, rollback_installer)
