@@ -171,11 +171,11 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         NativeIntervals = $NativeIntervals
         PhaseBoundaries = $PhaseBoundaries
     }
-    $expectedPins = [ordered]@{}
-    foreach ($pinName in $ExpectedPins.Keys) { $expectedPins[$pinName] = [string]$ExpectedPins[$pinName] }
+    $normalizedExpectedPins = [ordered]@{}
+    foreach ($pinName in $ExpectedPins.Keys) { $normalizedExpectedPins[$pinName] = [string]$ExpectedPins[$pinName] }
     $candidateGuiSha = $ExpectedCandidateGuiSha256.ToLowerInvariant()
     $candidateServiceExeSha = $ExpectedCandidateServiceExeSha256.ToLowerInvariant()
-    $refreshPins = $expectedPins
+    $refreshPins = $normalizedExpectedPins
     $candidateTrafficScript = $CandidateTrafficScript
     $recoveryVerificationScript = $RecoveryVerificationScript
     $requiredCandidateProbes = [string[]]$RequiredCandidateProbes
@@ -191,7 +191,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         ExpectedStageRoot = $verifiedStageRoot
         ExpectedPackageManifestSha256 = $verifiedPackageManifestSha256
         ExpectedTargetIdentity = $ExpectedTargetIdentity
-        ExpectedPins = $expectedPins
+        ExpectedPins = $normalizedExpectedPins
         RefreshObservationScript = {
             param($capture)
             Get-CvrIdleOperatorFreshObservation -Capture $capture -ExpectedPins $refreshPins
