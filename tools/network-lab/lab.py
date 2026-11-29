@@ -31,13 +31,13 @@ def select_ports():
                 for _ in range(32):
                     candidate = contextlib.ExitStack()
                     try:
-                        last_error_stage = "tcp-ephemeral"
-                        tcp = candidate.enter_context(socket.socket())
-                        tcp.bind((HOST, 0))
-                        port = tcp.getsockname()[1]
-                        last_error_stage = "udp-mixed"
+                        last_error_stage = "udp-ephemeral"
                         udp = candidate.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
-                        udp.bind((HOST, port))
+                        udp.bind((HOST, 0))
+                        port = udp.getsockname()[1]
+                        last_error_stage = "tcp-mixed"
+                        tcp = candidate.enter_context(socket.socket())
+                        tcp.bind((HOST, port))
                     except OSError as error:
                         last_error = error
                         candidate.close()
