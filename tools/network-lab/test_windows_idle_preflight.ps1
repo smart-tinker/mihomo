@@ -1565,9 +1565,18 @@ exit ([int]$operatorExitCode)
         $failureSummary = Get-CvrIdleOperatorFailureSummary -Child $invocation
         $documentCause = 'unknown'
         if ($invocation.Document -and [string]$invocation.Document.failureCause -ceq $expectedCause) { $documentCause = $expectedCause }
+        $observedCause = 'missing'
+        if ($invocation.Document) {
+            $candidateCause = [string]$invocation.Document.failureCause
+            if ($candidateCause -cmatch '^pin-read-(?:program-files|service)-core-[A-Za-z][A-Za-z0-9]{0,63}-0x[0-9a-fA-F]{8}$') {
+                $observedCause = $candidateCause
+            } elseif (-not [string]::IsNullOrEmpty($candidateCause)) {
+                $observedCause = 'noncanonical'
+            }
+        }
         $summaryCause = 'unknown'
         if ($failureSummary.Contains('failureCause=' + $expectedCause)) { $summaryCause = $expectedCause }
-        Assert-PreflightTest ($documentCause -ceq $expectedCause -and $summaryCause -ceq $expectedCause) ('A locked ' + $coreReadCase.Name + ' did not retain its safe pin-read category. documentCause=' + $documentCause + ' summaryCause=' + $summaryCause + '.')
+        Assert-PreflightTest ($documentCause -ceq $expectedCause -and $summaryCause -ceq $expectedCause) ('A locked ' + $coreReadCase.Name + ' did not retain its safe pin-read category. observedCause=' + $observedCause + ' documentCause=' + $documentCause + ' summaryCause=' + $summaryCause + '.')
     }
 
     $programFilesOriginalBytes = [IO.File]::ReadAllBytes($programFilesPath)
