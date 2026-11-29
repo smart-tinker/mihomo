@@ -122,12 +122,12 @@ $actionException = $null
 try {
     $capturedCallbackMarker = 'closure-local'
     $callbackEvents = $script:idleTransactionEvents
+    $callbackProbe = [PSCustomObject]@{ localCaptured = $false; helperAvailable = $false }
     $actionCallback = {
         param($capture)
         $callbackEvents.Add('action')
-        if ($capturedCallbackMarker -cne 'closure-local' -or (Get-IdleTransactionCallbackMarker) -cne 'helper-visible') {
-            throw 'Callback closure lost a local value or helper function.'
-        }
+        $callbackProbe.localCaptured = ($capturedCallbackMarker -ceq 'closure-local')
+        try { $callbackProbe.helperAvailable = ((Get-IdleTransactionCallbackMarker) -ceq 'helper-visible') } catch { $callbackProbe.helperAvailable = $false }
         throw 'synthetic-action-failure'
     }.GetNewClosure()
     $failure = Invoke-CvrIdleTransaction -CaptureScript { $script:idleTransactionEvents.Add('capture'); New-IdleTransactionCapture $false } -ActionScript $actionCallback -RestoreScript { param($capture) $script:idleTransactionEvents.Add('restore'); 'baseline' } -VerifyScript { param($capture,$restored) $script:idleTransactionEvents.Add('verify'); $true }
@@ -137,6 +137,8 @@ try {
 if ($actionException -or $script:idleTransactionEvents -notcontains 'restore') {
     throw 'Expected behavior RED: rollback callback was skipped after action failure.'
 }
+Assert-IdleTransaction ($callbackProbe.localCaptured -is [bool] -and $callbackProbe.localCaptured) 'Callback closure did not retain its captured local.'
+Assert-IdleTransaction ($callbackProbe.helperAvailable -is [bool] -and $callbackProbe.helperAvailable) 'Callback closure did not resolve the injected helper function.'
 Assert-IdleTransaction ($failure.ActionFailure -ceq 'synthetic-action-failure') 'Action failure was not retained.'
 Assert-IdleTransaction ($failure.RestoreFailure -eq $null) 'Successful rollback was reported as failed.'
 Assert-IdleTransactionOrder @('capture','action','restore','verify')
