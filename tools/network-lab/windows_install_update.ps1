@@ -593,23 +593,78 @@ $recoveryVerificationScript = {
     return [bool]($nativeCallbackContext.NativeFailures.Count -eq $failureCount)
 }.GetNewClosure()
 
-$targetTransactionResult = Invoke-CvrIdlePreflightTargetAcceptance `
-    -CaptureReceiptPath $captureReceiptPath `
-    -PlanPath $planPath `
-    -PreflightReceiptPath $preflightReceiptPath `
-    -ExpectedPlanSha256 ([string]$publicCaptureResult.planSha256) `
-    -ExpectedStageRoot $script:idleStageRoot `
-    -ExpectedPackageManifestSha256 $script:idleStageManifestSha256 `
-    -ExpectedTargetIdentity $targetIdentity `
-    -ExpectedPins $script:idleExpectedPins `
-    -ExpectedCandidateGuiSha256 $env:CVR_2510_GUI_SHA256 `
-    -ExpectedCandidateServiceExeSha256 $env:CVR_2510_SERVICE_SHA256 `
-    -RequiredCandidateProbes @('dns','http') `
-    -CandidateTrafficScript $candidateTrafficScript `
-    -RecoveryVerificationScript $recoveryVerificationScript `
-    -NativeFailures $script:nativeFailures `
-    -NativeIntervals $script:nativeIntervals `
-    -PhaseBoundaries $script:phaseBoundaries
+try {
+    $targetTransactionResult = Invoke-CvrIdlePreflightTargetAcceptance `
+        -CaptureReceiptPath $captureReceiptPath `
+        -PlanPath $planPath `
+        -PreflightReceiptPath $preflightReceiptPath `
+        -ExpectedPlanSha256 ([string]$publicCaptureResult.planSha256) `
+        -ExpectedStageRoot $script:idleStageRoot `
+        -ExpectedPackageManifestSha256 $script:idleStageManifestSha256 `
+        -ExpectedTargetIdentity $targetIdentity `
+        -ExpectedPins $script:idleExpectedPins `
+        -ExpectedCandidateGuiSha256 $env:CVR_2510_GUI_SHA256 `
+        -ExpectedCandidateServiceExeSha256 $env:CVR_2510_SERVICE_SHA256 `
+        -RequiredCandidateProbes @('dns','http') `
+        -CandidateTrafficScript $candidateTrafficScript `
+        -RecoveryVerificationScript $recoveryVerificationScript `
+        -NativeFailures $script:nativeFailures `
+        -NativeIntervals $script:nativeIntervals `
+        -PhaseBoundaries $script:phaseBoundaries
+} catch {
+    $targetAcceptanceError = $_
+    $baseError = $targetAcceptanceError.Exception.GetBaseException()
+    $parameterName = '<other>'
+    $parameterProperty = $baseError.PSObject.Properties['ParameterName']
+    if ($parameterProperty -and [string]$parameterProperty.Value -match '^[A-Za-z][A-Za-z0-9_]{0,63}$') {
+        $parameterName = [string]$parameterProperty.Value
+    }
+    $commandName = '<other>'
+    $commandProperty = $baseError.PSObject.Properties['CommandName']
+    if ($commandProperty -and [string]$commandProperty.Value -match '^[A-Za-z][A-Za-z0-9_.-]{0,127}$') {
+        $commandName = [string]$commandProperty.Value
+    } elseif ($targetAcceptanceError.InvocationInfo -and [string]$targetAcceptanceError.InvocationInfo.MyCommand.Name -match '^[A-Za-z][A-Za-z0-9_.-]{0,127}$') {
+        $commandName = [string]$targetAcceptanceError.InvocationInfo.MyCommand.Name
+    }
+    $diagnosticScripts = @(
+        'windows_idle_capture_operator.ps1',
+        'windows_core_preimage_paths.ps1',
+        'windows_legacy_state_transaction.ps1',
+        'windows_idle_transaction.ps1',
+        'windows_idle_preflight_target_operator.ps1',
+        'windows_idle_target_runtime.ps1',
+        'windows_idle_preflight.ps1',
+        'windows_install_update.ps1'
+    )
+    $scriptName = '<other>'
+    $scriptLine = 0
+    $invocation = $targetAcceptanceError.InvocationInfo
+    if ($invocation) {
+        $invocationScript = [IO.Path]::GetFileName([string]$invocation.ScriptName)
+        if ($diagnosticScripts -ccontains $invocationScript) { $scriptName = $invocationScript }
+        if ([int]$invocation.ScriptLineNumber -gt 0) { $scriptLine = [int]$invocation.ScriptLineNumber }
+    }
+    $stackFrames = [Collections.Generic.List[string]]::new()
+    $stackPattern = '^\s*at (?<command>[A-Za-z][A-Za-z0-9_.-]{0,127}), .*?[\\/](?<script>windows_[A-Za-z0-9_.-]+\.ps1): line (?<line>\d+)(?: char \d+)?$'
+    foreach ($frame in ([string]$targetAcceptanceError.ScriptStackTrace -split '\r?\n')) {
+        if ($frame -match $stackPattern -and $diagnosticScripts -ccontains [string]$Matches.script) {
+            $stackFrames.Add(([string]$Matches.command + '@' + [string]$Matches.script + ':' + [string]$Matches.line))
+            if ($stackFrames.Count -ge 8) { break }
+        }
+    }
+    $errorType = $baseError.GetType().Name
+    if ($errorType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $errorType = 'OtherException' }
+    $diagnostic = [ordered]@{
+        type = $errorType
+        parameter = $parameterName
+        command = $commandName
+        script = $scriptName
+        line = [int]$scriptLine
+        stack = [string[]]$stackFrames.ToArray()
+    }
+    Write-Host ('Target acceptance diagnostic=' + (ConvertTo-Json -InputObject $diagnostic -Depth 4 -Compress -ErrorAction Stop))
+    throw
+}
 $transactionFailure = $null
 $idleRestoreFailure = $null
 if ($targetTransactionResult.status -ceq 'PASS' -and $targetTransactionResult.candidateTrafficVerification.status -cne 'PASS') {
