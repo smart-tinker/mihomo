@@ -1274,10 +1274,10 @@ exit ([int]$operatorExitCode)
         RestoreScript = $restoreAction
         VerifyScript = $verifyRestore
     }
-        function Invoke-PreflightTransactionInStageScope {
+    function Invoke-PreflightTransactionInStageScope {
         param(
             [System.Collections.IDictionary]$Transaction,
-            [Parameter(Mandatory = $true)][string]$StageRoot
+            [Parameter(Mandatory = $true)][string]$StagedNetworkLabRoot
         )
         foreach ($name in @(
             'windows_core_preimage_paths.ps1',
@@ -1287,11 +1287,11 @@ exit ([int]$operatorExitCode)
             'windows_idle_capture_operator.ps1',
             'windows_idle_target_runtime.ps1'
         )) {
-            . (Join-Path $StageRoot ('tools\network-lab\' + $name))
+            . (Join-Path $StagedNetworkLabRoot $name)
         }
         return Invoke-CvrIdlePreflightTargetTransaction @Transaction
     }
-    $handoff = Invoke-PreflightTransactionInStageScope -Transaction $transactionArguments -StageRoot $stageRoot
+    $handoff = Invoke-PreflightTransactionInStageScope -Transaction $transactionArguments -StagedNetworkLabRoot $networkLabStageRoot
     $handoffAccepted = (
         $handoff.status -ceq 'PASS' -and
         $null -eq $handoff.actionErrorType -and
