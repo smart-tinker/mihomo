@@ -159,6 +159,29 @@ try {
 if ($actionException -or $script:idleTransactionEvents -notcontains 'restore') {
     throw 'Expected behavior RED: rollback callback was skipped after action failure.'
 }
+if (-not ($script:callbackProbe.entered -is [bool] -and $script:callbackProbe.entered)) {
+    $diagnosticProbe = [PSCustomObject]@{ entered = $false; localCaptured = $false; helperAvailable = $false; events = [Collections.Generic.List[string]]::new() }
+    $diagnosticCallback = New-IdleCallbackScopeProbe
+    $diagnosticCapture = New-IdleTransactionCapture $false
+    $null = Add-Member -InputObject $diagnosticCapture -MemberType NoteProperty -Name callbackProbe -Value $diagnosticProbe -Force
+    $diagnosticErrorType = $null
+    $diagnosticCategory = $null
+    $diagnosticCommand = $null
+    $diagnosticLine = 0
+    try {
+        $null = Invoke-CvrIdleCallback -Callback $diagnosticCallback -FunctionContext (Get-CvrIdleCallbackFunctionContext) -Arguments @($diagnosticCapture)
+    } catch {
+        $diagnosticErrorType = $_.Exception.GetBaseException().GetType().Name
+        $diagnosticCategory = [string]$_.CategoryInfo.Category
+        if ($_.InvocationInfo -and $_.InvocationInfo.MyCommand) {
+            $commandName = [string]$_.InvocationInfo.MyCommand.Name
+            if ($commandName -in @('Set-Item','Get-Item','Invoke-CvrIdleCallback','New-IdleCallbackScopeProbe')) { $diagnosticCommand = $commandName } else { $diagnosticCommand = 'other' }
+        }
+        if ($_.InvocationInfo) { $diagnosticLine = [int]$_.InvocationInfo.ScriptLineNumber }
+    }
+    $transactionActionOutcome = if ($failure.ActionFailure -ceq 'synthetic-action-failure') { 'synthetic' } elseif ($failure.ActionFailure) { 'other' } else { 'none' }
+    Write-Output ('Callback boundary diagnostic: transactionAction={0}; directErrorType={1}; directCategory={2}; directCommand={3}; directLine={4}; directEntered={5}; directLocal={6}; directHelper={7}' -f $transactionActionOutcome,$diagnosticErrorType,$diagnosticCategory,$diagnosticCommand,$diagnosticLine,$diagnosticProbe.entered,$diagnosticProbe.localCaptured,$diagnosticProbe.helperAvailable)
+}
 Assert-IdleTransaction ($script:callbackProbe.entered -is [bool] -and $script:callbackProbe.entered) 'Callback body was not entered.'
 Assert-IdleTransaction ($script:callbackProbe.localCaptured -is [bool] -and $script:callbackProbe.localCaptured) 'Callback closure did not retain its captured local.'
 Assert-IdleTransaction ($script:callbackProbe.helperAvailable -is [bool] -and $script:callbackProbe.helperAvailable) 'Callback closure did not resolve the injected helper function.'
