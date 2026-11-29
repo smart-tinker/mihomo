@@ -18,7 +18,20 @@ function Invoke-CvrIdleCallback {
     )
     if ($null -eq $FunctionContext) { $FunctionContext = Get-CvrIdleCallbackFunctionContext }
     $variables = [Collections.Generic.List[System.Management.Automation.PSVariable]]::new()
-    $Callback.InvokeWithContext($FunctionContext, $variables, $Arguments)
+    $variables.Add([System.Management.Automation.PSVariable]::new('CvrIdleCallback', $Callback))
+    $variables.Add([System.Management.Automation.PSVariable]::new('CvrIdleCallbackArguments', $Arguments))
+    $invokeCallback = {
+        try {
+            $output = @(& $CvrIdleCallback @CvrIdleCallbackArguments)
+            [PSCustomObject]@{ Succeeded = $true; Output = $output; Failure = $null }
+        } catch {
+            [PSCustomObject]@{ Succeeded = $false; Output = @(); Failure = $_ }
+        }
+    }
+    $invocation = @($invokeCallback.InvokeWithContext($FunctionContext, $variables, @()))
+    if ($invocation.Count -ne 1) { throw 'Idle callback did not return one invocation result.' }
+    if (-not $invocation[0].Succeeded) { $PSCmdlet.ThrowTerminatingError($invocation[0].Failure) }
+    $invocation[0].Output
 }
 
 function Invoke-CvrIdleTransaction {
