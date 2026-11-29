@@ -1291,7 +1291,15 @@ exit ([int]$operatorExitCode)
         }
         return Invoke-CvrIdlePreflightTargetTransaction @Transaction
     }
-    $handoff = Invoke-PreflightTransactionInStageScope -Transaction $transactionArguments -StagedNetworkLabRoot $networkLabStageRoot
+    # Prevent script-scope helpers from masking closure scope loss in the staged operator.
+    $captureAssertFunction = 'Function:\\Assert-CvrIdleTargetCapture'
+    if (-not (Test-Path -LiteralPath $captureAssertFunction)) { throw 'Scope fixture could not find the shared capture assertion.' }
+    Remove-Item -LiteralPath $captureAssertFunction -ErrorAction Stop
+    try {
+        $handoff = Invoke-PreflightTransactionInStageScope -Transaction $transactionArguments -StagedNetworkLabRoot $networkLabStageRoot
+    } finally {
+        . (Join-Path $PSScriptRoot 'windows_idle_transaction.ps1')
+    }
     $handoffAccepted = (
         $handoff.status -ceq 'PASS' -and
         $null -eq $handoff.actionErrorType -and
