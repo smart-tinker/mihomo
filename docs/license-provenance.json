@@ -1,0 +1,469 @@
+{
+  "schema_version": 1,
+  "scope": "core-binaries-only",
+  "exclusions": [
+    "Clash Verge Rev UI and installer (not redistributed by STCVRC)",
+    "profiles, credentials, certificates, and deployment state"
+  ],
+  "variants": [
+    {
+      "id": "accepted-1.19.29",
+      "release_tag": "v1.19.29-stcvrc.1",
+      "release_url": "https://github.com/smart-tinker/stcvrc/releases/tag/v1.19.29-stcvrc.1",
+      "asset": "verge-mihomo.exe",
+      "asset_sha256": "71195c943be67017c5646ea2021734bc122fa83c58a408ab6713a2b25cb6b62b",
+      "release_assets": [
+        {
+          "name": "SHA256SUMS.txt",
+          "sha256": "713c97afdbd9a8af315059ca4f9e4f87b8b2aea83ed28a3383f361877fd04293"
+        },
+        {
+          "name": "STCVRC-v1.19.29-stcvrc.1-manifest.json",
+          "sha256": "4584bad3e14caa4edbfe06862dd8b925eaa06192fd7082b546666b43137721fd"
+        },
+        {
+          "name": "verge-mihomo.exe",
+          "sha256": "71195c943be67017c5646ea2021734bc122fa83c58a408ab6713a2b25cb6b62b"
+        }
+      ],
+      "source_commit": "7b93ba0e1439e7f27629743bed550d99e7f9c9a4",
+      "code_commit": "9e23508270fed96e346fd4f68447e90401669131",
+      "upstream_tag": "v1.19.29",
+      "upstream_commit": "e26714a181ac0e2fa803453c0a8e9a9ce94e31cb",
+      "downstream_delta_files": [
+        "adapter/adapter.go",
+        "adapter/outbound/openvpn.go",
+        "config/config.go",
+        "hub/executor/executor.go",
+        "transport/openvpn/client.go",
+        "transport/openvpn/config.go",
+        "transport/openvpn/config_test.go",
+        "transport/openvpn/control.go",
+        "transport/openvpn/control_test.go",
+        "transport/openvpn/data.go",
+        "transport/openvpn/data_ciphers_test.go",
+        "transport/openvpn/data_test.go",
+        "transport/openvpn/keymethod.go",
+        "transport/openvpn/keymethod_test.go",
+        "transport/openvpn/packet.go",
+        "transport/openvpn/packet_test.go",
+        "transport/openvpn/push.go",
+        "transport/openvpn/tlsauth.go",
+        "transport/openvpn/tlsauth_test.go",
+        "transport/openvpn/tlscrypt.go",
+        "adapter/api_compat_test.go",
+        "adapter/outbound/openvpn_test.go",
+        "transport/openvpn/client_test.go",
+        "transport/openvpn/push_test.go"
+      ],
+      "go_version": "1.26.5",
+      "go_sha256": "5c2c3b16caefa1d968a94c1daca04a7ca301a496d9b086e17ad77bb81393f053",
+      "build": {
+        "source": "fresh-checkout",
+        "host": "linux/amd64",
+        "target": "windows/amd64",
+        "goamd64": "v1",
+        "cgo_enabled": 0,
+        "tags": [
+          "with_gvisor"
+        ],
+        "version": "1.19.29-STCVRC-openvpn-rekey-9e235082",
+        "build_time": "2026-07-20T00:00:00Z",
+        "flags": [
+          "-mod=readonly",
+          "-tags=with_gvisor",
+          "-trimpath",
+          "-buildvcs=false",
+          "-ldflags=-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=1.19.29-STCVRC-openvpn-rekey-9e235082 -X github.com/metacubex/mihomo/constant.BuildTime=2026-07-20T00:00:00Z"
+        ]
+      }
+    },
+    {
+      "id": "candidate-1.19.33-rc.2",
+      "release_tag": "stcvrc-1.19.33-rc.2",
+      "release_url": "https://github.com/smart-tinker/stcvrc/releases/tag/stcvrc-1.19.33-rc.2",
+      "asset": "verge-mihomo.exe",
+      "asset_sha256": "6a35ab8e2db4c0171f74563aded55949d10a3dcc5ad9c1c1b5e155ab2a2986c7",
+      "release_assets": [
+        {
+          "name": "build-info.txt",
+          "sha256": "a10d476b34f479bd2503dbed36f0e52de473a845c79eee941c951c0a9c0bb848"
+        },
+        {
+          "name": "build-manifest.json",
+          "sha256": "ce37dcae993281e7f2ada9e6d833fc6dd1b4611fce72d30da6eeee475378d8e5"
+        },
+        {
+          "name": "SHA256SUMS",
+          "sha256": "48fe7f4ab7ad9652dea4687ce5e5b1a790dbe05c61fb762475f0c0c800cc000f"
+        },
+        {
+          "name": "source.json",
+          "sha256": "aea8f72bc25ff2656f7c978a8b4783c4cd0cffb1e0ff95821e1704f7abb8281c"
+        },
+        {
+          "name": "verge-mihomo.exe",
+          "sha256": "6a35ab8e2db4c0171f74563aded55949d10a3dcc5ad9c1c1b5e155ab2a2986c7"
+        }
+      ],
+      "source_commit": "d888dfad5e785217778bb7515c931840d5307dd4",
+      "upstream_tag": "v1.19.33",
+      "upstream_commit": "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8",
+      "patch_source_claim": {
+        "commit": "9ccecd85017ec196975239a3afeef886cf991588",
+        "base": "88dcbf7f1614a67c3b36b848ee3592dfa92ada36",
+        "patch_sha256": "f36370decc59e77fa28a5b577ce45eefdc77d4ca9727a09a3dfae1c5cbb4a372",
+        "status": "unverified; claimed base differs from tagged v1.19.33 upstream"
+      },
+      "patch_files": [
+        "adapter/outbound/openvpn.go",
+        "adapter/outbound/openvpn_keepalive_test.go",
+        "adapter/outboundgroup/urltest.go",
+        "adapter/outboundgroup/urltest_test.go",
+        "transport/openvpn/client.go",
+        "transport/openvpn/control.go",
+        "transport/openvpn/keepalive.go",
+        "transport/openvpn/keepalive_diagnostics_test.go",
+        "transport/openvpn/keepalive_lzo_test.go",
+        "transport/openvpn/keepalive_test.go",
+        "transport/openvpn/push.go",
+        "transport/openvpn/push_keepalive_test.go",
+        "transport/openvpn/push_retry_test.go",
+        "transport/openvpn/rekey_test.go"
+      ],
+      "go_version": "1.26.10",
+      "go_sha256": "ccfe7ae822d2c2f41f4fe7c956199967a4dac22d0ee0d2b2bfdb440aab3b20c5",
+      "build": {
+        "source": "fresh-checkout",
+        "host": "linux/amd64",
+        "target": "windows/amd64",
+        "goamd64": "v1",
+        "cgo_enabled": 0,
+        "tags": [
+          "with_gvisor"
+        ],
+        "version": "1.19.33-STCVRC-candidate-20261022",
+        "build_time": "2026-10-22T00:00:00Z",
+        "flags": [
+          "-mod=readonly",
+          "-p=2",
+          "-tags=with_gvisor",
+          "-trimpath",
+          "-buildvcs=false",
+          "-ldflags=-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=1.19.33-STCVRC-candidate-20261022 -X github.com/metacubex/mihomo/constant.BuildTime=2026-10-22T00:00:00Z"
+        ]
+      }
+    },
+    {
+      "id": "candidate-1.19.33-mit-lzo",
+      "distribution_status": "draft-prerelease",
+      "release_tag": "stcvrc-1.19.33-rc.7",
+      "release_url": "https://github.com/smart-tinker/stcvrc/releases/tag/stcvrc-1.19.33-rc.7",
+      "asset": "verge-mihomo.exe",
+      "asset_sha256": "d72784d98a44b90e561c701589c50f53074958d7cef656607ee5be1143b36c87",
+      "source_commit": "086a62c3ce9a77f650786ae2eae92b68909d49e1",
+      "upstream_tag": "v1.19.33",
+      "upstream_commit": "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8",
+      "go_version": "1.26.11",
+      "go_sha256": "9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec",
+      "lzo_decoder": {
+        "module": "github.com/anchore/go-lzo",
+        "version": "v0.1.1",
+        "go_sum": "h1:IwL/fvkdtlIrYIXck6WxZ3nb8WjjHziYYmGxlooyOnM=",
+        "license": "MIT",
+        "license_url": "https://github.com/anchore/go-lzo/blob/v0.1.1/LICENSE"
+      },
+      "build": {
+        "source": "fresh-checkout",
+        "host": "linux/amd64",
+        "target": "windows/amd64",
+        "goamd64": "v1",
+        "cgo_enabled": 0,
+        "tags": [
+          "with_gvisor"
+        ],
+        "version": "1.19.33-STCVRC-candidate-mit-lzo-20261111",
+        "build_time": "2026-11-11T00:00:00Z",
+        "flags": [
+          "-mod=readonly",
+          "-p=2",
+          "-tags=with_gvisor",
+          "-trimpath",
+          "-buildvcs=false",
+          "-ldflags=-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=1.19.33-STCVRC-candidate-mit-lzo-20261111 -X github.com/metacubex/mihomo/constant.BuildTime=2026-11-11T00:00:00Z"
+        ]
+      },
+      "fresh_build_evidence": {
+        "sha256": "d72784d98a44b90e561c701589c50f53074958d7cef656607ee5be1143b36c87",
+        "runs": [
+          "https://github.com/smart-tinker/stcvrc/actions/runs/43016768459",
+          "https://github.com/smart-tinker/stcvrc/actions/runs/43057665817"
+        ]
+      },
+      "release_id": 442680453,
+      "release_assets": [
+        {
+          "name": "RC-MANIFEST.json",
+          "sha256": "ef81b3f7577ecb681dca400c633d27ca5901fba21d02fdc0548c8ae0c3e22d1f"
+        },
+        {
+          "name": "verge-mihomo.exe",
+          "sha256": "d72784d98a44b90e561c701589c50f53074958d7cef656607ee5be1143b36c87"
+        }
+      ],
+      "upstream_delta_blobs": {
+        "adapter/outbound/openvpn.go": "d887d946d3b08b8e35837e1ac3090afa2e499f67",
+        "adapter/outbound/openvpn_keepalive_test.go": "3df475f35acbe7f044d0d91b1330b3094599d9c9",
+        "adapter/outboundgroup/urltest.go": "93da0203f0cff9689d12e8987e5f9cd97b6f4343",
+        "adapter/outboundgroup/urltest_test.go": "8be8e9c572b0580733668fa761b4239d5c1dbabb",
+        "go.mod": "9434e5839ec5c17c67942f2d17408318df1b0d49",
+        "go.sum": "75bd3159ed4635cca8f8a677a772d1f23192d348",
+        "transport/openvpn/client.go": "1ba854dceaa098cec21cb8b1a0389655166490ba",
+        "transport/openvpn/control.go": "38f84cef45e2b36750eefd42b747ed4cd9e1ea2b",
+        "transport/openvpn/keepalive.go": "1bc7208cf137645d8de288c2c3937c01421256bc",
+        "transport/openvpn/keepalive_lzo_test.go": "a7162841f14f74c5fff02daf3a4bba63ccca3828",
+        "transport/openvpn/keepalive_test.go": "2ac396902cced83c9489ec700980eb49db2f65f2",
+        "transport/openvpn/lzo.go": "65c6f1887dd5f11763a1841ebdd51c022893f659",
+        "transport/openvpn/lzo_test.go": "e93ea611d4005456c3ddde306491d75b4b8f7050",
+        "transport/openvpn/push.go": "ecc465a7b1dfdd1f376574b0822eefb182678f38",
+        "transport/openvpn/push_keepalive_test.go": "d394c40178ffd1219a390f237599dece84bae261",
+        "transport/openvpn/push_retry_test.go": "687b450436d1890b5d8df126e102d4d481dc7843",
+        "transport/openvpn/rekey_test.go": "87117ad10a903e79a5210ee45a41e67faa15674f"
+      },
+      "release_assembly_run": "https://github.com/smart-tinker/stcvrc/actions/runs/43183195076"
+    },
+    {
+      "id": "candidate-1.19.33-rc.9",
+      "distribution_status": "draft-prerelease",
+      "release_id": 446278043,
+      "release_tag": "stcvrc-1.19.33-rc.9",
+      "release_url": "https://github.com/smart-tinker/stcvrc/releases/tag/untagged-ccf14fade9a1ad076d47",
+      "release_assembly_run": "https://github.com/smart-tinker/stcvrc/actions/runs/43743504334",
+      "main_commit": "3d3b0ec8ee1f11086277eec5f57436c0d9446d01",
+      "tag_ref_status": "absent while draft (checked 2026-11-15)",
+      "asset": "verge-mihomo.exe",
+      "asset_sha256": "1e8648cf8a53a96697bfda5a53bbf3393a042430f5ec4e963c8f19dc83a5523e",
+      "release_assets": [
+        {
+          "name": "LICENSE",
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986"
+        },
+        {
+          "name": "RC-MANIFEST.json",
+          "sha256": "4ea1d6d3944388df416b43af0a6d81f2cfee197b29188805acc384289b83eb15"
+        },
+        {
+          "name": "SHA256SUMS",
+          "sha256": "b6b8a368aee8cc19be1ca08835f8f1dd3f13cc2947d5efba91a48d22c6114dbe"
+        },
+        {
+          "name": "SOURCE-BUILD.json",
+          "sha256": "f2d96b385f057e7b941868391367ca176f37a7076cc5446ba6f16396645300dd"
+        },
+        {
+          "name": "THIRD-PARTY-NOTICES.txt",
+          "sha256": "1573b3d8a1074aa273c1d33e5aafe2e66b61dcc54c5eb290375ea0df89f02a7f"
+        },
+        {
+          "name": "THIRD-PARTY-SOURCES.json",
+          "sha256": "63c786ee6b8b44c526db77cf19e10654ecf8a929e0f0e7854b1502fe817bd2db"
+        },
+        {
+          "name": "verge-mihomo.exe",
+          "sha256": "1e8648cf8a53a96697bfda5a53bbf3393a042430f5ec4e963c8f19dc83a5523e"
+        }
+      ],
+      "source_commit": "a884ad53a3999dd35acab979e0bb040c47f6dbc9",
+      "core_source_commit": "a884ad53a3999dd35acab979e0bb040c47f6dbc9",
+      "upstream_tag": "v1.19.33",
+      "upstream_commit": "3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8",
+      "easytier_source_commit": "3463190838eb642ba8324c6a4011acdea52495a8",
+      "wasm_sha256": "e6e817db48cfd817026ba3c2adf24ed90a44e262fa8e00b58e2519a508cb6441",
+      "third_party_notices_sha256": "1573b3d8a1074aa273c1d33e5aafe2e66b61dcc54c5eb290375ea0df89f02a7f",
+      "third_party_sources_sha256": "63c786ee6b8b44c526db77cf19e10654ecf8a929e0f0e7854b1502fe817bd2db",
+      "go_version": "1.26.11",
+      "go_sha256": "71ae086f0137e665f855a811cc119152b6a783e0bbc1b906e709f46d80141eb0",
+      "lzo_decoder": {
+        "module": "github.com/anchore/go-lzo",
+        "version": "v0.1.1",
+        "license": "MIT",
+        "license_url": "https://github.com/anchore/go-lzo/blob/v0.1.1/LICENSE"
+      },
+      "chacha": {
+        "module": "github.com/metacubex/chacha",
+        "version": "v0.1.6-0.20250812085457-7b981d42c3ba",
+        "source_commit": "7b981d42c3baca5a004e7b0ecfb9b67ee20e583a",
+        "license": "MIT",
+        "license_url": "https://github.com/MetaCubeX/chacha/commit/7b981d42c3baca5a004e7b0ecfb9b67ee20e583a"
+      },
+      "easytier_license_inventory": {
+        "go_module": "LGPL-3.0",
+        "rust_crates": [
+          "easytier-core: LGPL-3.0-only",
+          "easytier-proto: LGPL-3.0-only"
+        ],
+        "source_commit": "3463190838eb642ba8324c6a4011acdea52495a8"
+      },
+      "build": {
+        "source": "fresh-checkout",
+        "host": "windows/amd64",
+        "target": "windows/amd64",
+        "goamd64": "v1",
+        "cgo_enabled": 0,
+        "tags": [
+          "with_gvisor"
+        ],
+        "version": "1.19.33-STCVRC-rc.9",
+        "build_time": "2026-11-12T00:00:00Z",
+        "flags": [
+          "-mod=readonly",
+          "-p=2",
+          "-tags=with_gvisor",
+          "-trimpath",
+          "-buildvcs=false",
+          "-ldflags=-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=1.19.33-STCVRC-rc.9 -X github.com/metacubex/mihomo/constant.BuildTime=2026-11-12T00:00:00Z"
+        ]
+      }
+    }
+  ],
+  "historical_release_instances": {
+    "metadata_source": "GitHub Releases API release/asset metadata; SHA256 digests are API claims, not fresh byte-download verification",
+    "checked_at": "2026-11-12",
+    "instances": [
+      {
+        "release_id": 357106919,
+        "tag": "v1.19.29-stcvrc.1",
+        "name": "STCVRC-v1.19.29-stcvrc.1",
+        "url": "https://github.com/smart-tinker/stcvrc/releases/tag/v1.19.29-stcvrc.1",
+        "metadata_api_url": "https://api.github.com/repos/smart-tinker/stcvrc/releases/357106919",
+        "target_commitish": "main",
+        "draft": false,
+        "prerelease": false,
+        "published_at": "2026-07-21T04:02:15Z",
+        "binary_variant_id": "accepted-1.19.29",
+        "assets": [
+          {
+            "id": 484224426,
+            "name": "SHA256SUMS.txt",
+            "size": 188,
+            "sha256": "713c97afdbd9a8af315059ca4f9e4f87b8b2aea83ed28a3383f361877fd04293",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/v1.19.29-stcvrc.1/SHA256SUMS.txt"
+          },
+          {
+            "id": 484224428,
+            "name": "STCVRC-v1.19.29-stcvrc.1-manifest.json",
+            "size": 2033,
+            "sha256": "4584bad3e14caa4edbfe06862dd8b925eaa06192fd7082b546666b43137721fd",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/v1.19.29-stcvrc.1/STCVRC-v1.19.29-stcvrc.1-manifest.json"
+          },
+          {
+            "id": 484224427,
+            "name": "verge-mihomo.exe",
+            "size": 47390208,
+            "sha256": "71195c943be67017c5646ea2021734bc122fa83c58a408ab6713a2b25cb6b62b",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/v1.19.29-stcvrc.1/verge-mihomo.exe"
+          }
+        ]
+      },
+      {
+        "release_id": 420225655,
+        "tag": "stcvrc-1.19.33-rc.1",
+        "name": "STCVRC 1.19.33 RC1 (Windows x64)",
+        "url": "https://github.com/smart-tinker/stcvrc/releases/tag/stcvrc-1.19.33-rc.1",
+        "metadata_api_url": "https://api.github.com/repos/smart-tinker/stcvrc/releases/420225655",
+        "target_commitish": "d888dfad5e785217778bb7515c931840d5307dd4",
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-10-22T01:50:58Z",
+        "binary_variant_id": "candidate-1.19.33-rc.2",
+        "assets": [
+          {
+            "id": 664358326,
+            "name": "build-info.txt",
+            "size": 12630,
+            "sha256": "a10d476b34f479bd2503dbed36f0e52de473a845c79eee941c951c0a9c0bb848",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.1/build-info.txt"
+          },
+          {
+            "id": 664358327,
+            "name": "build-manifest.json",
+            "size": 2237,
+            "sha256": "22c1e97d192ff0f8ca78e59b2e63eab11044bef2e0080bd5a9d6054b29eadf58",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.1/build-manifest.json"
+          },
+          {
+            "id": 664358312,
+            "name": "SHA256SUMS",
+            "size": 328,
+            "sha256": "a4b01e294f8f5ad02a28c0ecfa63505f1be85847bb326f257a167a6067cc21fe",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.1/SHA256SUMS"
+          },
+          {
+            "id": 664358325,
+            "name": "source.json",
+            "size": 2582,
+            "sha256": "877dadff85adab33ba6b7aa76f8bf97d4c08e89a25c01f1409d8ab1f6e9cb3c4",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.1/source.json"
+          },
+          {
+            "id": 664358308,
+            "name": "verge-mihomo.exe",
+            "size": 61148160,
+            "sha256": "6a35ab8e2db4c0171f74563aded55949d10a3dcc5ad9c1c1b5e155ab2a2986c7",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.1/verge-mihomo.exe"
+          }
+        ],
+        "same_binary_as_release_tag": "stcvrc-1.19.33-rc.2"
+      },
+      {
+        "release_id": 424118209,
+        "tag": "stcvrc-1.19.33-rc.2",
+        "name": "STCVRC 1.19.33 RC2 — Clash Verge Rev 2.5.8 compatibility",
+        "url": "https://github.com/smart-tinker/stcvrc/releases/tag/stcvrc-1.19.33-rc.2",
+        "metadata_api_url": "https://api.github.com/repos/smart-tinker/stcvrc/releases/424118209",
+        "target_commitish": "d888dfad5e785217778bb7515c931840d5307dd4",
+        "draft": false,
+        "prerelease": true,
+        "published_at": "2026-10-26T10:39:32Z",
+        "binary_variant_id": "candidate-1.19.33-rc.2",
+        "assets": [
+          {
+            "id": 677834804,
+            "name": "build-info.txt",
+            "size": 12630,
+            "sha256": "a10d476b34f479bd2503dbed36f0e52de473a845c79eee941c951c0a9c0bb848",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.2/build-info.txt"
+          },
+          {
+            "id": 677835064,
+            "name": "build-manifest.json",
+            "size": 6496,
+            "sha256": "ce37dcae993281e7f2ada9e6d833fc6dd1b4611fce72d30da6eeee475378d8e5",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.2/build-manifest.json"
+          },
+          {
+            "id": 677835167,
+            "name": "SHA256SUMS",
+            "size": 328,
+            "sha256": "48fe7f4ab7ad9652dea4687ce5e5b1a790dbe05c61fb762475f0c0c800cc000f",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.2/SHA256SUMS"
+          },
+          {
+            "id": 677834503,
+            "name": "source.json",
+            "size": 2614,
+            "sha256": "aea8f72bc25ff2656f7c978a8b4783c4cd0cffb1e0ff95821e1704f7abb8281c",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.2/source.json"
+          },
+          {
+            "id": 677827137,
+            "name": "verge-mihomo.exe",
+            "size": 61148160,
+            "sha256": "6a35ab8e2db4c0171f74563aded55949d10a3dcc5ad9c1c1b5e155ab2a2986c7",
+            "url": "https://github.com/smart-tinker/stcvrc/releases/download/stcvrc-1.19.33-rc.2/verge-mihomo.exe"
+          }
+        ]
+      }
+    ]
+  }
+}

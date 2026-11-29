@@ -1,0 +1,1287 @@
+name: STCVRC source checks
+
+"on":
+  push:
+    branches: [main]
+    paths:
+      - '**.go'
+      - go.mod
+      - go.sum
+      - component/ca/ca-certificates.crt
+      - .github/workflows/**
+      - .github/dependabot.yml
+      - .github/ISSUE_TEMPLATE/**
+      - .github/PULL_REQUEST_TEMPLATE.md
+      - README.md
+      - docs/license-audit.md
+      - docs/license-provenance.json
+      - docs/third-party-notices.md
+      - tools/license-audit/**
+      - tools/source-build/**
+      - tools/linux-maintenance/**
+      - docs/openvpn-profile-contract.md
+      - docs/openvpn-profile-examples/**
+      - tools/network-lab/**
+      - test/**
+      - candidates/cvr-2.5.10/**
+      - candidates/v1.19.33-20261022/**
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+jobs:
+  vulnerability-scan:
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOTELEMETRY: 'off'
+    steps:
+      - name: Fetch exact sources without credentials
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          for pair in "source:$SOURCE_SHA" "baseline:$BASE_SHA"; do
+            name="${pair%%:*}"
+            sha="${pair#*:}"
+            if [[ "$name" == source ]]; then
+              ref="$SOURCE_REF"
+            else
+              ref="$sha"
+            fi
+            git init --quiet "$GITHUB_WORKSPACE/$name"
+            git -C "$GITHUB_WORKSPACE/$name" fetch --quiet --depth=1 \
+              https://github.com/smart-tinker/stcvrc.git "$ref"
+            git -C "$GITHUB_WORKSPACE/$name" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$GITHUB_WORKSPACE/$name" rev-parse HEAD)" = "$sha"
+          done
+
+      - name: Install checksum-pinned Go 1.26.11
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/govuln-go"
+          cd "$RUNNER_TEMP/govuln-go"
+          curl --fail --location --proto '=https' --retry 2 --max-time 120 --silent --show-error \
+            https://go.dev/dl/go1.26.11.linux-amd64.tar.gz -o go.tar.gz
+          printf '%s  go.tar.gz\n' 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec | sha256sum --check --status
+          tar -xzf go.tar.gz
+          mkdir -p "$RUNNER_TEMP/govuln-gopath" "$RUNNER_TEMP/govuln-modcache" "$RUNNER_TEMP/govuln-cache" "$RUNNER_TEMP/govuln-bin"
+          {
+            printf 'GOPATH=%s\n' "$RUNNER_TEMP/govuln-gopath"
+            printf 'GOMODCACHE=%s\n' "$RUNNER_TEMP/govuln-modcache"
+            printf 'GOCACHE=%s\n' "$RUNNER_TEMP/govuln-cache"
+            printf 'GOBIN=%s\n' "$RUNNER_TEMP/govuln-bin"
+          } >> "$GITHUB_ENV"
+          printf '%s\n' "$RUNNER_TEMP/govuln-go/go/bin" >> "$GITHUB_PATH"
+
+      - name: Install pinned govulncheck
+        run: |
+          set -euo pipefail
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          printf '%s\n' "$GOBIN" >> "$GITHUB_PATH"
+          "$GOBIN/govulncheck" -version
+
+      - id: baseline_scan
+        name: Report findings on the exact main base
+        working-directory: baseline
+        continue-on-error: true
+        run: govulncheck -show verbose -tags=with_gvisor ./...
+
+      - id: source_scan
+        name: Scan current source with release build tags
+        working-directory: source
+        continue-on-error: true
+        run: govulncheck -show verbose -tags=with_gvisor ./...
+
+      - id: test_scan
+        name: Scan the nested test module
+        working-directory: source/test
+        continue-on-error: true
+        run: govulncheck -show verbose -tags=with_gvisor -test ./...
+
+      # The selected .33 graph is scanned by source-build/ci.sh after its modfile overlay.
+      - name: Enforce current-source and nested test-module vulnerability scans
+        if: always()
+        env:
+          SOURCE_SCAN: ${{ steps.source_scan.outcome }}
+          TEST_SCAN: ${{ steps.test_scan.outcome }}
+        run: |
+          set -euo pipefail
+          printf 'root=%s test=%s\n' "$SOURCE_SCAN" "$TEST_SCAN"
+          [[ "$SOURCE_SCAN" == success && "$TEST_SCAN" == success ]]
+
+  source:
+    needs: vulnerability-scan
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOTELEMETRY: 'off'
+      CGO_ENABLED: '0'
+      GOAMD64: v1
+    steps:
+      - name: Read the source revision being checked
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet "$GITHUB_WORKSPACE/source"
+          git -C "$GITHUB_WORKSPACE/source" fetch --quiet --depth=1 \
+            https://github.com/smart-tinker/stcvrc.git "$SOURCE_REF"
+          git -C "$GITHUB_WORKSPACE/source" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$GITHUB_WORKSPACE/source" rev-parse HEAD)" = "$SOURCE_SHA"
+          printf 'Source commit: %s\n' "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Parse native Windows acceptance PowerShell
+        working-directory: source
+        run: |
+          set -euo pipefail
+          NATIVE_DIRECTORY="$GITHUB_WORKSPACE/source/tools/network-lab" pwsh -NoLogo -NoProfile -NonInteractive -Command - <<'POWERSHELL'
+            $failed = $false
+            foreach ($name in @('windows_native_acceptance.ps1','windows_native_port_plan.ps1','test_windows_native_port_plan_startup.ps1','windows_install_update.ps1','windows_ssh_fixture_cleanup.ps1','test_windows_ssh_fixture_cleanup.ps1')) {
+              $script = Join-Path $env:NATIVE_DIRECTORY $name
+              if (-not (Test-Path -LiteralPath $script -PathType Leaf)) { Write-Error "Missing native script: $name"; exit 1 }
+              $tokens = $null
+              $parseErrors = $null
+              [void][System.Management.Automation.Language.Parser]::ParseFile($script, [ref]$tokens, [ref]$parseErrors)
+              foreach ($parseError in $parseErrors) {
+                Write-Error ('{0}:{1}: {2}' -f $name,$parseError.Extent.StartLineNumber,$parseError.Message)
+              }
+              if ($parseErrors.Count -gt 0) { $failed = $true }
+            }
+            if ($failed) { exit 1 }
+          POWERSHELL
+
+      - name: Install checksum-pinned Go and workflow linter
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/ci-tools"
+          cd "$RUNNER_TEMP/ci-tools"
+          curl --fail --location --proto '=https' --retry 2 --max-time 120 --silent --show-error \
+            https://go.dev/dl/go1.26.11.linux-amd64.tar.gz -o go.tar.gz
+          printf '%s  go.tar.gz\n' 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec | sha256sum --check --status
+          tar -xzf go.tar.gz
+          curl --fail --location --proto '=https' --retry 2 --max-time 120 --silent --show-error \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz -o actionlint.tar.gz
+          printf '%s  actionlint.tar.gz\n' 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757 | sha256sum --check --status
+          tar -xzf actionlint.tar.gz actionlint
+          printf '%s\n' "$RUNNER_TEMP/ci-tools/go/bin" "$RUNNER_TEMP/ci-tools" >> "$GITHUB_PATH"
+
+      - name: Validate workflows and fixture contracts
+        working-directory: source
+        run: |
+          set -euo pipefail
+          actionlint -color
+          python3 -m unittest discover -s tools/network-lab -p 'test_*.py' -v
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools/license-audit -p 'test_*.py' -v
+
+      - name: Test current source and compile Linux and Windows cores
+        working-directory: source
+        run: |
+          set -euo pipefail
+          export GOPATH="$RUNNER_TEMP/go-path" GOCACHE="$RUNNER_TEMP/go-build"
+          go version
+          timeout 420s go test -p=2 -mod=readonly -count=1 -timeout=120s \
+            ./transport/openvpn ./adapter/outbound ./config ./listener/http
+          timeout 300s go build -p=2 -mod=readonly -tags=with_gvisor -trimpath -buildvcs=false \
+            -o "$RUNNER_TEMP/core-linux" .
+          GOOS=windows GOARCH=amd64 timeout 300s go build -p=2 -mod=readonly -tags=with_gvisor -trimpath -buildvcs=false \
+            -o "$RUNNER_TEMP/core-windows.exe" .
+          go version -m "$RUNNER_TEMP/core-linux" | tee -a "$GITHUB_STEP_SUMMARY"
+          go version -m "$RUNNER_TEMP/core-windows.exe" | tee -a "$GITHUB_STEP_SUMMARY"
+          timeout 90s go mod verify
+          test -z "$(git status --porcelain)"
+          printf '\nCurrent-source tests and Linux/Windows compilation passed. These are CI builds, not release artifacts.\n' >> "$GITHUB_STEP_SUMMARY"
+
+  profile-contract:
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOTELEMETRY: 'off'
+      CGO_ENABLED: '0'
+      GOAMD64: v1
+    steps:
+      - name: Install checksum-pinned Go
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/profile-ci-tools"
+          cd "$RUNNER_TEMP/profile-ci-tools"
+          curl --fail --location --proto '=https' --retry 2 --max-time 120 --silent --show-error \
+            https://go.dev/dl/go1.26.11.linux-amd64.tar.gz -o go.tar.gz
+          printf '%s  go.tar.gz\n' 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec | sha256sum --check --status
+          tar -xzf go.tar.gz
+          printf '%s\n' "$RUNNER_TEMP/profile-ci-tools/go/bin" >> "$GITHUB_PATH"
+
+      - name: Build exact source revisions and parse synthetic profiles
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+          V29_SOURCE_SHA: 7b93ba0e1439e7f27629743bed550d99e7f9c9a4
+          V33_SOURCE_SHA: 086a62c3ce9a77f650786ae2eae92b68909d49e1
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          docs_source="$RUNNER_TEMP/profile-docs"
+          git init --quiet "$docs_source"
+          git -C "$docs_source" remote add origin https://github.com/smart-tinker/stcvrc.git
+          git -C "$docs_source" fetch --quiet --depth=1 origin "$SOURCE_REF"
+          git -C "$docs_source" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$docs_source" rev-parse HEAD)" = "$SOURCE_SHA"
+
+          build_and_check() {
+            local name="$1" pinned_sha="$2"
+            local source_dir="$RUNNER_TEMP/profile-$name/source"
+            local binary="$RUNNER_TEMP/profile-$name/mihomo"
+            local profile_dir="$docs_source/docs/openvpn-profile-examples"
+            mkdir -p "$(dirname "$source_dir")"
+            git init --quiet "$source_dir"
+            git -C "$source_dir" remote add origin https://github.com/smart-tinker/stcvrc.git
+            git -C "$source_dir" fetch --quiet --depth=1 origin "$pinned_sha"
+            git -C "$source_dir" checkout --quiet --detach FETCH_HEAD
+            test "$(git -C "$source_dir" rev-parse HEAD)" = "$pinned_sha"
+
+            export GOPATH="$RUNNER_TEMP/go-$name"
+            export GOCACHE="$RUNNER_TEMP/go-build-$name"
+            export GOMODCACHE="$RUNNER_TEMP/go-mod-$name"
+            mkdir -p "$GOPATH" "$GOCACHE" "$GOMODCACHE"
+            cd "$source_dir"
+            go version
+            timeout 300s go build -p=2 -mod=readonly -tags=with_gvisor -trimpath -buildvcs=false -o "$binary" .
+            timeout 90s go mod verify
+
+            local log="$RUNNER_TEMP/profile-$name/parse.log"
+            mkdir -p "$(dirname "$log")"
+            "$binary" -d "$RUNNER_TEMP/profile-$name/home-valid" -f "$profile_dir/valid.yaml" -t >"$log" 2>&1 || { cat "$log"; return 1; }
+            grep -Fq 'test is successful' "$log" || { cat "$log"; return 1; }
+
+            if "$binary" -d "$RUNNER_TEMP/profile-$name/home-dev" -f "$profile_dir/unsupported-dev.yaml" -t >"$log" 2>&1; then
+              echo "unsupported dev=tap was accepted by $name" >&2
+              cat "$log"
+              return 1
+            fi
+            grep -Fq 'unsupported openvpn dev' "$log" || { cat "$log"; return 1; }
+
+            if "$binary" -d "$RUNNER_TEMP/profile-$name/home-tls" -f "$profile_dir/conflicting-tls-wrappers.yaml" -t >"$log" 2>&1; then
+              echo "conflicting TLS wrappers were accepted by $name" >&2
+              cat "$log"
+              return 1
+            fi
+            grep -Fq 'mutually exclusive' "$log" || { cat "$log"; return 1; }
+
+            printf '%s source: %s\n' "$name" "$pinned_sha" >> "$GITHUB_STEP_SUMMARY"
+            printf '%s binary SHA256: %s\n' "$name" "$(sha256sum "$binary" | cut -d' ' -f1)" >> "$GITHUB_STEP_SUMMARY"
+          }
+
+          build_and_check "1.19.29" "$V29_SOURCE_SHA"
+          build_and_check "1.19.33" "$V33_SOURCE_SHA"
+          printf '\nParser command: freshly built mihomo -d <temporary-home> -f docs/openvpn-profile-examples/<fixture>.yaml -t\n' >> "$GITHUB_STEP_SUMMARY"
+          printf 'The three fixtures were checked against both source pins; no endpoint connection was attempted.\n' >> "$GITHUB_STEP_SUMMARY"
+
+  rc11-stage-contract:
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Fetch the exact PR source
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:SOURCE_SHA -notmatch '^[0-9a-f]{40}$') { throw 'Invalid source SHA' }
+          $source = Join-Path $env:RUNNER_TEMP 'rc11-stage-source'
+          git init --quiet $source
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+          git -C $source config core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'git configuration failed' }
+          git -C $source remote add origin https://github.com/smart-tinker/stcvrc.git
+          if ($LASTEXITCODE -ne 0) { throw 'git remote add failed' }
+          git -C $source fetch --quiet --depth=1 --no-tags origin $env:SOURCE_REF
+          if ($LASTEXITCODE -ne 0) { throw 'fetch of exact PR source failed' }
+          git -C $source checkout --quiet --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'checkout of exact PR source failed' }
+          $actual = (& git -C $source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:SOURCE_SHA) { throw 'PR source SHA mismatch' }
+      - name: Run synthetic stage manifest and tamper checks
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $source = Join-Path $env:RUNNER_TEMP 'rc11-stage-source'
+          & (Join-Path $source 'tools\network-lab\test_rc11_stage_manifest.ps1') -SourceRoot $source
+
+  cvr-2-5-10-package:
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the exact pull request source
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || github.ref }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          pr_source="$RUNNER_TEMP/pr-source"
+          git init --quiet "$pr_source"
+          git -C "$pr_source" remote add origin https://github.com/smart-tinker/stcvrc.git
+          git -C "$pr_source" fetch --quiet --depth=1 --no-tags origin "$SOURCE_REF"
+          git -C "$pr_source" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$pr_source" rev-parse HEAD)" = "$SOURCE_SHA"
+          echo "PR source: $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+          echo "PR_SOURCE=$pr_source" >> "$GITHUB_ENV"
+
+      - name: Install pinned workflow linter and Python crypto dependency
+        run: |
+          set -euo pipefail
+          tool="$RUNNER_TEMP/ci-tools"
+          mkdir -p "$tool"
+          curl --fail --location --proto '=https' --retry 2 --max-time 120 --silent --show-error \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz \
+            -o "$tool/actionlint.tar.gz"
+          printf '%s  %s\n' 023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757 "$tool/actionlint.tar.gz" | sha256sum --check --status
+          tar -xzf "$tool/actionlint.tar.gz" -C "$tool" actionlint
+          echo "$tool" >> "$GITHUB_PATH"
+          python3 -c 'import cryptography'
+
+      - name: Validate workflows and verifier fixtures
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          set -euo pipefail
+          actionlint -color "$PR_SOURCE/.github/workflows/test.yml"
+          python3 -B -m unittest discover -s "$PR_SOURCE/candidates/cvr-2.5.10" -p 'test_*.py' -v
+
+      - name: Download only pinned public CVR inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          manifest="$PR_SOURCE/candidates/cvr-2.5.10/inputs.json"
+          downloads="$RUNNER_TEMP/cvr-downloads.tsv"
+          input_dir="$RUNNER_TEMP/cvr-public-inputs"
+          mkdir -p "$input_dir"
+          python3 - "$manifest" "$downloads" <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          from urllib.parse import urlparse
+
+          manifest_path, output_path = map(Path, sys.argv[1:])
+          manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+          repo = "clash-verge-rev/clash-verge-rev"
+          if manifest.get("repository") != repo:
+              raise SystemExit("unexpected upstream repository")
+          rows = []
+
+          def add(filename, url, host, path):
+              if not isinstance(filename, str) or Path(filename).name != filename or filename in ("", ".", ".."):
+                  raise SystemExit("unsafe pinned input filename")
+              parsed = urlparse(url)
+              if parsed.scheme != "https" or parsed.hostname != host or parsed.path != path or parsed.query or parsed.fragment:
+                  raise SystemExit("refusing non-pinned public input URL")
+              rows.append((filename, url))
+
+          for release in manifest["releases"]:
+              tag = release["tag"]
+              add(release["metadataFile"],
+                  f"https://api.github.com/repos/{repo}/releases/tags/{tag}",
+                  "api.github.com", f"/repos/{repo}/releases/tags/{tag}")
+              commit = release["sourceCommit"]
+              config = release["config"]
+              add(config["file"], config["sourceURL"], "raw.githubusercontent.com",
+                  f"/{repo}/{commit}/src-tauri/tauri.conf.json")
+              for asset in release["assets"].values():
+                  add(asset["file"], asset["url"], "github.com",
+                      f"/{repo}/releases/download/{tag}/{asset['name']}")
+          output_path.write_text("".join(f"{name}\t{url}\n" for name, url in rows), encoding="utf-8")
+          PY
+          while IFS=$'\t' read -r name url; do
+            printf 'Downloading pinned public input %s: %s\n' "$name" "$url"
+            if [[ "$url" == https://api.github.com/* ]]; then
+              if [[ ! "$url" =~ ^https://api\.github\.com/repos/clash-verge-rev/clash-verge-rev/releases/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                printf 'Refusing unapproved GitHub API metadata URL: %s\n' "$url" >&2
+                exit 1
+              fi
+              api_endpoint="${url#https://api.github.com/}"
+              gh api "$api_endpoint" --hostname github.com > "$input_dir/$name"
+            else
+              curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 \
+                --max-time 300 --max-filesize 67108864 --silent --show-error \
+                "$url" -o "$input_dir/$name"
+            fi
+          done < "$downloads"
+
+      - name: Build fresh MIT-LZO source and verify the official installer pair
+        run: |
+          set -euo pipefail
+          source_sha=086a62c3ce9a77f650786ae2eae92b68909d49e1
+          upstream_sha=3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8
+          core_source="$RUNNER_TEMP/cvr-mit-lzo-source"
+          go_dir="$RUNNER_TEMP/toolchain-go1.26.11"
+          mkdir -p "$core_source" "$go_dir"
+          git -C "$core_source" init --quiet
+          git -C "$core_source" remote add origin https://github.com/smart-tinker/stcvrc.git
+          git -C "$core_source" fetch --quiet --depth=1 --no-tags origin "$source_sha"
+          git -C "$core_source" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$core_source" rev-parse HEAD)" = "$source_sha"
+          git -C "$core_source" fetch --quiet --depth=1 --no-tags https://github.com/MetaCubeX/mihomo.git refs/tags/v1.19.33
+          test "$(git -C "$core_source" rev-parse 'FETCH_HEAD^{commit}')" = "$upstream_sha"
+
+          curl --fail --location --proto '=https' --retry 2 --max-time 180 --silent --show-error \
+            https://go.dev/dl/go1.26.11.linux-amd64.tar.gz -o "$go_dir/go.tar.gz"
+          printf '%s  %s\n' 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec "$go_dir/go.tar.gz" | sha256sum --check --status
+          tar -xzf "$go_dir/go.tar.gz" -C "$go_dir"
+          export PATH="$go_dir/go/bin:$PATH"
+          export GOENV=off GOTOOLCHAIN=local GOWORK=off GOTELEMETRY=off
+          export CGO_ENABLED=0 GOAMD64=v1 GOMAXPROCS=2
+          export GOPATH="$RUNNER_TEMP/cvr-gopath" GOMODCACHE="$RUNNER_TEMP/cvr-modcache" GOCACHE="$RUNNER_TEMP/cvr-gocache"
+          export GOFLAGS='-mod=readonly -p=2'
+          mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
+          test "$(go version | awk '{print $3}')" = "go1.26.11"
+          cd "$core_source"
+          go list -m all > "$RUNNER_TEMP/cvr-modules.txt"
+          grep -Fxq 'github.com/anchore/go-lzo v0.1.1' "$RUNNER_TEMP/cvr-modules.txt"
+          if grep -q '^github.com/rasky/go-lzo ' "$RUNNER_TEMP/cvr-modules.txt"; then
+            printf 'GPL-only go-lzo module remains in the candidate module graph.\n' >&2
+            exit 1
+          fi
+          go test -tags=with_gvisor -count=1 -timeout=180s ./transport/openvpn ./adapter/outbound ./adapter/outboundgroup
+          go mod verify
+
+
+          version=1.19.33-STCVRC-candidate-mit-lzo-20261111
+          build_time=2026-11-11T00:00:00Z
+          ldflags="-s -w -buildid= -X github.com/metacubex/mihomo/constant.Version=$version -X github.com/metacubex/mihomo/constant.BuildTime=$build_time"
+          binary="$RUNNER_TEMP/verge-mihomo-mit-lzo.exe"
+          GOOS=windows GOARCH=amd64 GOAMD64=v1 CGO_ENABLED=0 GOMAXPROCS=2 \
+            go build -tags=with_gvisor -trimpath -buildvcs=false -ldflags "$ldflags" -o "$binary" .
+          go version -m "$binary"
+          binary_sha="$(sha256sum "$binary" | awk '{print $1}')"
+          binary_size="$(stat -c %s "$binary")"
+          printf 'Fresh candidate source: %s\nFresh Windows/amd64 SHA256: %s\nMeasured size: %s bytes\n' \
+            "$source_sha" "$binary_sha" "$binary_size" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$binary_sha" = d72784d98a44b90e561c701589c50f53074958d7cef656607ee5be1143b36c87
+          test -z "$(git -C "$core_source" status --porcelain)"
+          python3 -B "$PR_SOURCE/candidates/cvr-2.5.10/verify-artifacts.py" \
+            --artifacts "$RUNNER_TEMP/cvr-public-inputs" --core "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
+
+
+
+  cvr-windows-payload:
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    needs: cvr-2-5-10-package
+    outputs:
+      core-sha256: ${{ steps.build.outputs.core-sha256 }}
+      wasm-sha256: ${{ steps.build.outputs.wasm-sha256 }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Fetch the exact PR source and check core preimage paths
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:SOURCE_SHA -notmatch '^[0-9a-f]{40}$') { throw 'Invalid source SHA' }
+          $source = Join-Path $env:RUNNER_TEMP 'cvr-pr-source'
+          git init --quiet $source
+          if ($LASTEXITCODE -ne 0) { throw 'git init failed' }
+          git -C $source config core.autocrlf false
+          if ($LASTEXITCODE -ne 0) { throw 'git configuration failed' }
+          git -C $source remote add origin https://github.com/smart-tinker/stcvrc.git
+          if ($LASTEXITCODE -ne 0) { throw 'git remote add failed' }
+          git -C $source fetch --quiet --depth=1 --no-tags origin $env:SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'fetch of PR source failed' }
+          git -C $source checkout --quiet --detach FETCH_HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'checkout of PR source failed' }
+          $actual = (& git -C $source rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:SOURCE_SHA) { throw 'PR source SHA mismatch' }
+          foreach ($name in @('windows_native_acceptance.ps1','windows_install_update.ps1','windows_core_preimage_paths.ps1','windows_core_identity.ps1','windows_legacy_state_transaction.ps1','windows_idle_transaction.ps1','test_windows_idle_transaction.ps1','windows_ssh_fixture_cleanup.ps1','test_windows_ssh_fixture_cleanup.ps1')) {
+            $nativeScript = Join-Path $source "tools\network-lab\$name"
+            $tokens = $null
+            $parseErrors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile($nativeScript, [ref]$tokens, [ref]$parseErrors)
+            if ($parseErrors.Count -gt 0) {
+              $parseDetails = @($parseErrors | ForEach-Object { "$($_.Extent.StartLineNumber):$($_.Extent.StartColumnNumber) $($_.Message)" }) -join '; '
+              throw "PowerShell parse errors in ${name}: $parseDetails"
+            }
+          }
+          . (Join-Path $source 'tools\network-lab\windows_core_preimage_paths.ps1')
+          Test-CvrCorePreimageBackupPathContract -Root $env:RUNNER_TEMP
+          Add-Content -Path $env:GITHUB_ENV -Value "PR_SOURCE=$source"
+
+      - name: Check idle-baseline guard before native build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:PR_SOURCE 'tools\network-lab\test_windows_idle_baseline_guard.ps1'
+          $powershell51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $powershell51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $test
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell 5.1 idle-baseline behavior checks failed.' }
+
+      - name: Check synthetic rollback before native build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $normalAppDataRoot = $env:APPDATA
+          if (-not $normalAppDataRoot) { throw 'Normal APPDATA is missing.' }
+          $normalAppDataPath = Join-Path $normalAppDataRoot 'io.github.clash-verge-rev.clash-verge-rev'
+          if (Test-Path -LiteralPath $normalAppDataPath) { throw 'Refusing preexisting CVR app data before synthetic rollback.' }
+          $selfCheckAppDataRoot = Join-Path $env:RUNNER_TEMP ('cvr-synthetic-appdata-' + [Guid]::NewGuid().ToString('N'))
+          if (Test-Path -LiteralPath $selfCheckAppDataRoot) { throw 'Synthetic APPDATA temp path unexpectedly exists.' }
+          New-Item -ItemType Directory -Path $selfCheckAppDataRoot | Out-Null
+          try {
+            $env:APPDATA = $selfCheckAppDataRoot
+            . (Join-Path $env:PR_SOURCE 'tools\network-lab\windows_legacy_state_transaction.ps1')
+            Test-CvrInstallerActionFailureRollback
+            if (Test-Path -LiteralPath $normalAppDataPath) { throw 'Synthetic rollback changed the normal CVR app-data path.' }
+          } finally {
+            $env:APPDATA = $normalAppDataRoot
+            Remove-Item -LiteralPath $selfCheckAppDataRoot -Recurse -Force -ErrorAction Stop
+          }
+
+      - name: Check shared idle transaction before native build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:PR_SOURCE 'tools\network-lab\test_windows_idle_transaction.ps1'
+          $powershell51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $powershell51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $test
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell 5.1 shared idle transaction checks failed.' }
+
+      - name: Check public idle Capture/Plan/Preflight operator before native build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:PR_SOURCE 'tools\network-lab\test_windows_idle_preflight.ps1'
+          $powershell51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $powershell51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $test
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell 5.1 public idle Capture/Plan/Preflight operator checks failed.' }
+
+      - name: Test SSH fixture cleanup before native build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:PR_SOURCE 'tools\network-lab\test_windows_ssh_fixture_cleanup.ps1'
+          $powershell51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $powershell51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $test
+          if ($LASTEXITCODE -ne 0) { throw 'Windows PowerShell 5.1 SSH fixture cleanup checks failed.' }
+
+      - name: Test mixed TCP/UDP loopback port allocator before build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $testDirectory = Join-Path $env:PR_SOURCE 'tools\network-lab'
+          $python = (Get-Command python.exe -ErrorAction Stop).Source
+          Push-Location $testDirectory
+          try {
+            & $python -B .\test_lab.py LabTests.test_mixed_port_reservation_retries_protocol_specific_collision
+            if ($LASTEXITCODE -ne 0) { throw 'Mixed TCP/UDP loopback port allocator regression failed.' }
+          } finally {
+            Pop-Location
+          }
+
+      - name: Test native UDP port-plan collision recovery before build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:PR_SOURCE 'tools\network-lab\test_windows_native_port_plan.py'
+          $python = (Get-Command python.exe -ErrorAction Stop).Source
+          & $python -B $test
+          if ($LASTEXITCODE -ne 0) { throw 'Native UDP port-plan collision regression failed.' }
+
+      - name: Test native UDP parent readiness contract before build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:PR_SOURCE 'tools\\network-lab\\test_windows_native_port_plan_startup.ps1'
+          $powershell51 = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+          & $powershell51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $test
+          if ($LASTEXITCODE -ne 0) { throw 'Native UDP parent readiness check failed.' }
+
+      - name: Fresh native Windows core build
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          recipe="$(cygpath -u "$PR_SOURCE")"
+          bash -n "$recipe/tools/source-build/ci.sh"
+          root="$(cygpath -u "$RUNNER_TEMP")/stcvrc-source-built"
+          test ! -e "$root"
+          build_status=0
+          bash "$recipe/tools/source-build/ci.sh" || build_status=$?
+          test -f "$root/output/build.json"
+          python - "$(cygpath -u "$RUNNER_TEMP")/stcvrc-source-built/output/build.json" <<'PY'
+          import hashlib, json, os, subprocess, sys
+          from pathlib import Path
+          report_path = Path(sys.argv[1]).resolve()
+          report = json.loads(report_path.read_text(encoding="utf-8"))
+          expected_recipe = subprocess.check_output(["git", "-C", os.environ["PR_SOURCE"], "rev-parse", "HEAD"], text=True).strip()
+          assert report["recipe_commit"] == expected_recipe and report["build_host"] == "windows/amd64"
+          entries = [item for item in report["artifacts"] if item["name"] == "verge-mihomo.exe" and item["target"] == "windows/amd64"]
+          assert len(entries) == 1
+          entry = entries[0]
+          core = report_path.parent / entry["name"]
+          assert core.stat().st_size == entry["size"]
+          assert hashlib.sha256(core.read_bytes()).hexdigest() == entry["sha256"]
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"CUSTOM_CORE={core}\nCUSTOM_CORE_SHA256={entry['sha256']}\nSTCVRC_BUILD_JSON={report_path}\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+              outputs.write(f"core-sha256={entry['sha256']}\nwasm-sha256={report['wasm_sha256']}\n")
+          PY
+          exit "$build_status"
+      - name: Collect Windows source-built license package
+        if: ${{ success() && steps.build.outputs.core-sha256 != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          recipe="$(cygpath -u "$PR_SOURCE")"
+          helper="$recipe/tools/source-build/collect.sh"
+          bash -n "$helper"
+          bash "$helper"
+      - name: Test fresh Windows candidate over loopback
+        id: loopback
+        if: ${{ always() && !cancelled() && steps.build.outputs.core-sha256 != '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:PATH += ';C:\Program Files\Git\usr\bin'
+          $env:STCVRC_CORE_PATH = $env:CUSTOM_CORE
+          $env:STCVRC_CORE_SHA256 = $env:CUSTOM_CORE_SHA256
+          Set-Location (Join-Path $env:PR_SOURCE 'tools\network-lab')
+          python -m unittest discover -v -p 'test_*.py'
+          if ($LASTEXITCODE -ne 0) { throw 'Windows loopback fixture tests failed' }
+          python windows.py
+      - name: Verify and extract pinned CVR installers without running them
+        id: payloads
+        if: ${{ always() && !cancelled() && steps.build.outputs.core-sha256 != '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          . (Join-Path $env:PR_SOURCE 'tools\network-lab\windows_core_identity.ps1')
+          $manifestPath = Join-Path $env:PR_SOURCE 'candidates\cvr-2.5.10\inputs.json'
+          $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+          $build = Get-Content -LiteralPath $env:STCVRC_BUILD_JSON -Raw | ConvertFrom-Json
+          $versions = @($manifest.releases | ForEach-Object { $_.version }) -join ','
+          if ($versions -ne '2.5.8,2.5.10') { throw 'Unexpected CVR recovery/update pair' }
+          $root = Join-Path $env:RUNNER_TEMP 'cvr-installer-payloads'
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          $sevenZip = (Get-Command 7z.exe -ErrorAction Stop).Source
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## CVR installer payload extraction`n`nPinned installers are extracted, then the disposable windows-2022 runner performs the install/update/native acceptance/recovery sequence. The acceptance launches the verified GUI and service and uses generic local fixtures only."
+          foreach ($release in $manifest.releases) {
+            $asset = $release.assets.installer
+            if ([IO.Path]::GetFileName([string]$asset.name) -ne $asset.name -or $asset.file -ne $asset.name) { throw 'Unsafe installer filename' }
+            $uri = [Uri]$asset.url
+            $expectedPath = "/clash-verge-rev/clash-verge-rev/releases/download/$($release.tag)/$($asset.name)"
+            if ($uri.Scheme -ne 'https' -or $uri.Host -ne 'github.com' -or $uri.AbsolutePath -ne $expectedPath -or $uri.Query -or $uri.Fragment) { throw 'Refusing non-pinned public installer URL' }
+            $versionDir = Join-Path $root $release.version
+            New-Item -ItemType Directory -Force -Path $versionDir | Out-Null
+            $installer = Join-Path $versionDir $asset.name
+            & curl.exe --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 --max-filesize 67108864 --silent --show-error $asset.url -o $installer
+            if ($LASTEXITCODE -ne 0) { throw "CVR $($release.version) installer download failed" }
+            $installerHash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($installerHash -ne $asset.sha256 -or (Get-Item -LiteralPath $installer).Length -ne $asset.size) { throw "CVR $($release.version) installer pin mismatch" }
+            if ($release.version -eq '2.5.8') { Add-Content -Path $env:GITHUB_ENV -Value "CVR_258_INSTALLER=$installer" }
+            if ($release.version -eq '2.5.10') { Add-Content -Path $env:GITHUB_ENV -Value "CVR_2510_INSTALLER=$installer" }
+            $authenticode = (Get-AuthenticodeSignature -LiteralPath $installer).Status
+            & $sevenZip t $installer -bso0 -bsp0
+            if ($LASTEXITCODE -ne 0) { throw "CVR $($release.version) NSIS archive test failed" }
+            $extract = Join-Path $versionDir 'extracted'
+            New-Item -ItemType Directory -Force -Path $extract | Out-Null
+            & $sevenZip x $installer "-o$extract" -y -bso0 -bsp0
+            if ($LASTEXITCODE -ne 0) { throw "CVR $($release.version) payload extraction failed" }
+            $files = @(Get-ChildItem -LiteralPath $extract -Recurse -File)
+            if ($files.Count -eq 0) { throw "CVR $($release.version) payload was empty" }
+            $helperFiles = @($files | Where-Object { $_.Name -ieq 'clash-verge-service-install.exe' })
+            if ($helperFiles.Count -ne 1) { throw "CVR $($release.version) payload expected one service-install helper, found $($helperFiles.Count)" }
+            $helperHash = (Get-FileHash -LiteralPath $helperFiles[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($helperHash -notmatch '^[0-9a-f]{64}$') { throw "CVR $($release.version) service-install helper SHA256 is malformed" }
+            if ($helperHash -cne [string]$release.serviceInstallHelperSha256) { throw "CVR $($release.version) extracted helper does not match its exact pin" }
+            if ($release.version -eq '2.5.8') {
+              Add-Content -Path $env:GITHUB_ENV -Value "CVR_258_SERVICE_INSTALL_HELPER_SHA256=$helperHash"
+              Add-Content -Path $env:GITHUB_ENV -Value "CVR_258_SERVICE_INSTALL_HELPER_PATH=$($helperFiles[0].FullName)"
+            }
+            if ($release.version -eq '2.5.10') {
+              Add-Content -Path $env:GITHUB_ENV -Value "CVR_2510_SERVICE_INSTALL_HELPER_SHA256=$helperHash"
+              Add-Content -Path $env:GITHUB_ENV -Value "CVR_2510_SERVICE_INSTALL_HELPER_PATH=$($helperFiles[0].FullName)"
+            }
+            Write-Host "CVR $($release.version) extracted service-install helper SHA256: $helperHash"
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "CVR $($release.version) extracted service-install helper SHA256: $helperHash."
+            $guiFiles = @($files | Where-Object { $_.Name -ieq 'clash-verge.exe' })
+            if ($guiFiles.Count -ne 1) { throw "CVR $($release.version) payload expected one clash-verge.exe, found $($guiFiles.Count)" }
+            $guiHash = (Get-FileHash -LiteralPath $guiFiles[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($release.version -eq '2.5.8') { Add-Content -Path $env:GITHUB_ENV -Value "CVR_258_GUI_SHA256=$guiHash" }
+            if ($release.version -eq '2.5.8') {
+              $serviceFiles = @($files | Where-Object { $_.Name -ieq 'clash-verge-service.exe' })
+              if ($serviceFiles.Count -ne 1) { throw "CVR 2.5.8 payload expected one clash-verge-service.exe, found $($serviceFiles.Count)" }
+              $serviceHash = (Get-FileHash -LiteralPath $serviceFiles[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($serviceHash -notmatch '^[0-9a-f]{64}$') { throw 'CVR 2.5.8 service SHA256 is malformed' }
+              Add-Content -Path $env:GITHUB_ENV -Value "CVR_258_SERVICE_SHA256=$serviceHash"
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "CVR 2.5.8 service SHA256: $serviceHash."
+            }
+            if ($release.version -eq '2.5.10') { Add-Content -Path $env:GITHUB_ENV -Value "CVR_2510_GUI_SHA256=$guiHash" }
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "`n### CVR $($release.version)`n- Installer SHA256: $installerHash`n- Authenticode: $authenticode`n- Extracted files: $($files.Count)"
+            if ($release.version -eq '2.5.10') {
+              foreach ($name in @('clash-verge.exe','clash-verge-service-install.exe','clash-verge-service.exe','verge-mihomo.exe','verge-mihomo-alpha.exe')) {
+                $matches = @($files | Where-Object { $_.Name -ieq $name })
+                if ($matches.Count -ne 1) { throw "CVR 2.5.10 payload expected one $name, found $($matches.Count)" }
+                $file = $matches[0]
+                $fileHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+                $fileAuth = (Get-AuthenticodeSignature -LiteralPath $file.FullName).Status
+                $relative = $file.FullName.Substring($extract.Length).TrimStart('\','/')
+                Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "- ``$relative`` — SHA256 ``$fileHash``; Authenticode ``$fileAuth``."
+                if ($name -eq 'clash-verge-service.exe') { Add-Content -Path $env:GITHUB_ENV -Value "CVR_2510_SERVICE_SHA256=$fileHash" }
+                if ($name -eq 'verge-mihomo.exe') { $stockCore = $file.FullName }
+              }
+              Copy-Item -LiteralPath $env:CUSTOM_CORE -Destination $stockCore -Force
+              if ((Get-Item -LiteralPath $stockCore).Length -ne (Get-Item -LiteralPath $env:CUSTOM_CORE).Length) { throw 'Fresh custom core size changed after staging' }
+              $stagedHash = (Get-FileHash -LiteralPath $stockCore -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($stagedHash -ne $env:CUSTOM_CORE_SHA256) { throw 'Fresh custom core did not replace the extracted stock core bytes' }
+              $coreVersionLines = @(& $stockCore -v 2>&1 | ForEach-Object { [string]$_ })
+              $coreExit = $LASTEXITCODE
+              $expectedCoreVersion = Get-StcvrcWindowsCoreVersionIdentity -Build $build
+              if ($coreExit -ne 0 -or -not (Test-StcvrcWindowsCoreVersionOutput -VersionLines $coreVersionLines -ExpectedIdentity $expectedCoreVersion)) {
+                throw "Fresh custom core -v reported an unexpected identity. Expected: [$expectedCoreVersion]; actual: [$($coreVersionLines -join "`n")]"
+              }
+              Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "`nThe SHA-verified freshly built 1.19.33 Windows/amd64 core passed its CLI -v identity check. This does not establish a live core, GUI, service, TUN, or DNS result; those are checked by the following native acceptance script."
+            }
+          }
+
+      - name: Install, native acceptance, then recover to 2.5.8
+        if: ${{ always() && !cancelled() && steps.build.outputs.core-sha256 != '' && steps.loopback.outcome == 'success' && steps.payloads.outcome == 'success' }}
+        run: |
+          & "$env:PR_SOURCE\\tools\\network-lab\\windows_install_update.ps1"
+
+  assemble-draft-rc:
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private &&
+      github.ref == 'refs/heads/main'
+    needs:
+      - source
+      - vulnerability-scan
+      - profile-contract
+      - cvr-2-5-10-package
+      - cvr-windows-payload
+      - test-module
+      - license-audit
+      - rc11-stage-contract
+    runs-on: windows-2022
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE_SHA: ${{ github.sha }}
+      NATIVE_CORE_SHA256: ${{ needs.cvr-windows-payload.outputs.core-sha256 }}
+      NATIVE_WASM_SHA256: ${{ needs.cvr-windows-payload.outputs.wasm-sha256 }}
+    steps:
+      - name: Rebuild the exact native Windows source
+        run: |
+          set -euo pipefail
+          recipe="$(cygpath -u "$RUNNER_TEMP")/rc-pr-source"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet "$recipe"
+          git -C "$recipe" config core.autocrlf false
+          git -C "$recipe" remote add origin https://github.com/smart-tinker/stcvrc.git
+          git -C "$recipe" fetch --quiet --depth=1 --no-tags origin "$SOURCE_SHA"
+          git -C "$recipe" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$recipe" rev-parse HEAD)" = "$SOURCE_SHA"
+          python "$recipe/tools/network-lab/rc11_stage_package.py" check-source --source-root "$recipe" --source-sha "$SOURCE_SHA"
+          bash "$recipe/tools/source-build/ci.sh"
+          printf 'PR_SOURCE=%s\n' "$(cygpath -m "$recipe")" >> "$GITHUB_ENV"
+      - name: Collect rebuilt native Windows license package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          recipe="$(cygpath -u "$PR_SOURCE")"
+          helper="$recipe/tools/source-build/collect.sh"
+          bash -n "$helper"
+          bash "$helper"
+
+      - name: Download pinned CVR installers and package the RC11 Windows stage
+        run: |
+          set -euo pipefail
+          root="$(cygpath -u "$RUNNER_TEMP")/stcvrc-source-built"
+          recipe="$(cygpath -u "$PR_SOURCE")"
+          installers="$root/cvr-installers"
+          mkdir -p "$installers"
+          for version in 2.5.8 2.5.10; do
+            name="Clash.Verge_${version}_x64-setup.exe"
+            curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 --max-filesize 134217728 \
+              --silent --show-error \
+              "https://github.com/clash-verge-rev/clash-verge-rev/releases/download/v${version}/${name}" \
+              -o "$installers/$name"
+          done
+          python "$recipe/tools/network-lab/rc11_stage_package.py" pack \
+            --source-root "$recipe" --source-sha "$SOURCE_SHA" \
+            --build-report "$root/output/build.json" \
+            --inputs "$recipe/candidates/cvr-2.5.10/inputs.json" \
+            --core "$root/output/verge-mihomo.exe" \
+            --native-core-sha256 "$NATIVE_CORE_SHA256" \
+            --recovery-installer "$installers/Clash.Verge_2.5.8_x64-setup.exe" \
+            --update-installer "$installers/Clash.Verge_2.5.10_x64-setup.exe" \
+            --output "$root/output/RC11-WINDOWS-STAGE.zip" \
+            --record "$root/output/RC11-WINDOWS-STAGE.json"
+
+      - name: Create and read back the draft RC release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          root="$(cygpath -u "$RUNNER_TEMP")/stcvrc-source-built"
+          recipe="$(cygpath -u "$PR_SOURCE")"
+          out="$root/output"
+          tag=stcvrc-1.19.33-rc.11
+          repo=smart-tinker/stcvrc
+          python - "$root" "$recipe" "$tag" <<'PY'
+          import hashlib, json, os, re, shutil, sys, zipfile
+          from pathlib import Path
+          root, recipe = map(Path, sys.argv[1:3])
+          tag = sys.argv[3]
+          out = root / "output"
+          digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+          build = json.loads((out / "build.json").read_text(encoding="utf-8"))
+          assert build["version"] == "1.19.33-STCVRC-rc.11"
+          assert build["core_source_commit"] == "a884ad53a3999dd35acab979e0bb040c47f6dbc9"
+          assert build["selected_dependency_versions"] == {
+              "github.com/gobwas/ws": "v1.5.0",
+              "github.com/insomniacslk/dhcp": "v0.0.0-20260719225207-c76316d4aa82",
+          }
+          native_sha, native_wasm = os.environ["NATIVE_CORE_SHA256"], os.environ["NATIVE_WASM_SHA256"]
+          assert re.fullmatch(r"[0-9a-f]{64}", native_sha) and re.fullmatch(r"[0-9a-f]{64}", native_wasm)
+          assert build["recipe_commit"] == os.environ["HEAD_SHA"] and build["build_host"] == "windows/amd64"
+          core = next(item for item in build["artifacts"] if item["name"] == "verge-mihomo.exe" and item["target"] == "windows/amd64")
+          assert core["sha256"] == native_sha == digest(out / "verge-mihomo.exe")
+          assert core["size"] == (out / "verge-mihomo.exe").stat().st_size
+          assert build["wasm_sha256"] == native_wasm
+          inputs_path = recipe / "candidates/cvr-2.5.10/inputs.json"
+          inputs = json.loads(inputs_path.read_text(encoding="utf-8"))
+          releases = {item["version"]: item for item in inputs["releases"]}
+          assert set(releases) == {"2.5.8", "2.5.10"}
+          for name in ("THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-SOURCES.json"):
+              assert (out / name).is_file() and (out / name).stat().st_size > 0
+          shutil.copyfile(out / "build.json", out / "SOURCE-BUILD.json")
+          shutil.copyfile(root / "core/LICENSE", out / "LICENSE")
+          stage_archive = out / "RC11-WINDOWS-STAGE.zip"
+          stage_record = json.loads((out / "RC11-WINDOWS-STAGE.json").read_text(encoding="utf-8"))
+          assert stage_record["sourceCommit"] == os.environ["HEAD_SHA"]
+          assert stage_record["inputManifestSha256"] == digest(inputs_path)
+          assert stage_record["archive"]["sha256"] == digest(stage_archive)
+          assert stage_record["archive"]["size"] == stage_archive.stat().st_size
+          assert stage_record["core"]["sha256"] == core["sha256"] == native_sha
+          assert stage_record["releaseTag"] == tag
+          assert stage_record["sourceManifest"]["path"] == "source-manifest.json"
+          assert re.fullmatch(r"[0-9a-f]{64}", stage_record["sourceManifest"]["sha256"])
+          assert stage_record["core"]["version"] == build["version"]
+          assert stage_record["core"]["coreSourceCommit"] == build["core_source_commit"]
+          for version in ("2.5.8", "2.5.10"):
+              installer = releases[version]["assets"]["installer"]
+              staged = stage_record["cvrInstallers"][version]
+              assert staged["releaseId"] == releases[version]["releaseId"]
+              assert staged["assetId"] == installer["id"] and staged["name"] == installer["name"]
+              assert staged["size"] == installer["size"] and staged["sha256"] == installer["sha256"]
+          with zipfile.ZipFile(stage_archive) as stage_zip:
+              assert hashlib.sha256(stage_zip.read("source-manifest.json")).hexdigest() == stage_record["sourceManifest"]["sha256"]
+          assets = ["verge-mihomo.exe", "SOURCE-BUILD.json", "THIRD-PARTY-NOTICES.txt", "THIRD-PARTY-SOURCES.json", "LICENSE", "RC11-WINDOWS-STAGE.zip"]
+          manifest = {
+              "schemaVersion": 3, "releaseTag": tag, "releaseState": "DRAFT_NOT_PUBLISHED",
+              "workflowHeadSha": os.environ["HEAD_SHA"], "createdByWorkflowRun": int(os.environ["RUN_ID"]),
+              "inputManifestSha256": digest(inputs_path),
+              "recovery": releases["2.5.8"], "update": releases["2.5.10"],
+              "core": core, "sourceBuild": build,
+              "preflightStage": stage_record,
+              "acceptance": {"nativeGuiServiceTunDns": "PASS_SAME_WORKFLOW_EXACT_BYTES",
+                  "installUpdateRecovery": "PASS_SAME_WORKFLOW_EXACT_BYTES",
+                  "licenseInventory": "COLLECTED_FROM_ACTUAL_BUILD_GRAPH",
+                  "authenticodeSignerAcceptance": "UNSIGNED_CUSTOM_CORE",
+                  "productionDeployment": "NOT_AUTHORIZED"},
+              "files": {name: {"sha256": digest(out/name), "size": (out/name).stat().st_size} for name in assets},
+          }
+          (out / "RC-MANIFEST.json").write_bytes((json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode("utf-8"))
+          assets.append("RC-MANIFEST.json")
+          (out / "SHA256SUMS").write_bytes("".join(f"{digest(out/name)}  {name}\n" for name in sorted(assets)).encode("utf-8"))
+          PY
+          notes="$out/RC-NOTES.md"
+          cat > "$notes" <<'EOF'
+          Unpublished STCVRC 1.19.33 RC11, for stock CVR 2.5.10 with pinned 2.5.8 recovery inputs.
+          The Windows core and embedded EasyTier WASM were rebuilt from exact public source.
+          Core and WASM digests match the same workflow's successful native Windows GUI/service/TUN/DNS/update/recovery job.
+          THIRD-PARTY-NOTICES.txt and THIRD-PARTY-SOURCES.json describe the actual Windows build graph, toolchains and embedded runtime assets.
+          Wintun prebuilt binary terms are included separately. The custom core is unsigned.
+          This draft does not publish stable or deploy to any working machine.
+          EOF
+          assets=(verge-mihomo.exe RC-MANIFEST.json SOURCE-BUILD.json THIRD-PARTY-NOTICES.txt THIRD-PARTY-SOURCES.json SHA256SUMS LICENSE RC11-WINDOWS-STAGE.zip)
+          release_id="$(gh api "repos/$repo/releases" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id")"
+          if [[ -z "$release_id" ]]; then
+            tag_refs="$(gh api "repos/$repo/git/matching-refs/tags/$tag" --jq '.[].ref')"
+            if grep -Fxq "refs/tags/$tag" <<<"$tag_refs"; then
+              printf 'Protected tag exists without this draft; refusing reuse.\n' >&2; exit 1
+            fi
+            upload=()
+            for name in "${assets[@]}"; do upload+=("$out/$name"); done
+            gh release create "$tag" "${upload[@]}" --repo "$repo" --draft --prerelease --target "$HEAD_SHA" \
+              --title 'STCVRC 1.19.33 RC11 — source-built candidate' --notes-file "$notes"
+            release_id="$(gh api "repos/$repo/releases" --paginate --jq ".[] | select(.tag_name == \"$tag\") | .id")"
+          fi
+          [[ "$release_id" =~ ^[0-9]+$ ]]
+          api="repos/$repo/releases/$release_id"
+          test "$(gh api "$api" --jq .draft)" = true
+          test "$(gh api "$api" --jq .prerelease)" = true
+          test "$(gh api "$api" --jq .tag_name)" = "$tag"
+          test "$(gh api "$api" --jq .target_commitish)" = "$HEAD_SHA"
+          assets_api="$api/assets"
+          asset_names="$(gh api "$assets_api" --paginate --jq '.[].name' | LC_ALL=C sort)"
+          test "$asset_names" = "$(printf '%s\n' "${assets[@]}" | LC_ALL=C sort)"
+          readback="$root/rc-readback"
+          mkdir "$readback"
+          for name in "${assets[@]}"; do
+            asset_id="$(gh api "$assets_api" --paginate --jq ".[] | select(.name == \"$name\") | .id")"
+            [[ "$asset_id" =~ ^[0-9]+$ ]]
+            max_bytes=134217728
+            if [[ "$name" == RC11-WINDOWS-STAGE.zip ]]; then max_bytes=268435456; fi
+            curl --fail --location --proto '=https' --proto-redir '=https' --retry 2 --max-time 300 --max-filesize "$max_bytes" \
+              --silent --show-error -H 'Accept: application/octet-stream' -H "Authorization: Bearer $GH_TOKEN" \
+              "https://api.github.com/repos/$repo/releases/assets/$asset_id" -o "$readback/$name"
+            cmp --silent "$out/$name" "$readback/$name"
+          done
+          (cd "$readback" && sha256sum --check SHA256SUMS)
+          tag_ref="$(gh api "repos/$repo/git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | [.object.type,.object.sha] | @tsv")"
+          tag_ref_state=NOT_CREATED_DRAFT
+          if [[ -n "$tag_ref" ]]; then
+            IFS=$'\t' read -r object_type object_sha <<<"$tag_ref"
+            for depth in $(seq 1 8); do
+              [[ "$object_sha" =~ ^[0-9a-f]{40}$ ]]
+              if [[ "$object_type" == commit ]]; then
+                test "$object_sha" = "$HEAD_SHA"
+                tag_ref_state=COMMIT_VERIFIED
+                break
+              fi
+              test "$object_type" = tag
+              target="$(gh api "repos/$repo/git/tags/$object_sha" --jq '[.object.type,.object.sha] | @tsv')"
+              IFS=$'\t' read -r object_type object_sha <<<"$target"
+            done
+            if ! test "$tag_ref_state" = COMMIT_VERIFIED; then
+              printf 'Tag ref did not resolve within %s peels.\n' "$depth" >&2
+              exit 1
+            fi
+          fi
+          printf 'Actual Git tag ref: %s\n' "$tag_ref_state" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Draft remains unpublished: %s\nAll eight assets matched exact byte readback.\n' \
+            "$(gh api "$api" --jq .html_url)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove disposable build directories
+        if: always()
+        run: |
+          root="$(cygpath -u "$RUNNER_TEMP")/stcvrc-source-built"
+          if [[ -d "$root" ]]; then chmod -R u+w -- "$root"; fi
+          rm -rf -- "$root" "$(cygpath -u "$RUNNER_TEMP")/rc-pr-source"
+  test-module:
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      GOTOOLCHAIN: local
+      GOWORK: 'off'
+      GOTELEMETRY: 'off'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Fetch the exact source revision
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          source="$GITHUB_WORKSPACE/source"
+          git init --quiet "$source"
+          git -C "$source" remote add origin https://github.com/smart-tinker/stcvrc.git
+          git -C "$source" fetch --quiet --depth=1 --no-tags origin "$SOURCE_SHA"
+          git -C "$source" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$source" rev-parse HEAD)" = "$SOURCE_SHA"
+          test -f "$source/test/go.mod"
+          printf 'Exact test source: %s\n' "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Require live Docker log streaming for protocol diagnostics
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          source = Path("source/test/docker_test.go").read_text(encoding="utf-8")
+          start = source.index("ContainerAttachOptions{")
+          end = source.index("})", start)
+          if "Stream: true" not in source[start:end]:
+              raise SystemExit("ContainerAttach must stream live protocol-server logs")
+          PY
+
+      - name: Install checksum-pinned Go 1.26.11
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/test-go"
+          cd "$RUNNER_TEMP/test-go"
+          curl --fail --location --proto '=https' --retry 2 --max-time 120 --silent --show-error \
+            https://go.dev/dl/go1.26.11.linux-amd64.tar.gz -o go.tar.gz
+          printf '%s  go.tar.gz\n' 9849f4e04ee35303714e34fbc3ac8ab44ea3e448a95aa182f91e3b9b79c710ec | sha256sum --check --status
+          tar -xzf go.tar.gz
+          printf '%s\n' "$RUNNER_TEMP/test-go/go/bin" >> "$GITHUB_PATH"
+
+      - name: Test fragmented v2ray-plugin mux status header
+        working-directory: source
+        run: |
+          set -euo pipefail
+          export GOPATH="$RUNNER_TEMP/mux-go-path"
+          export GOMODCACHE="$RUNNER_TEMP/mux-go-modcache"
+          export GOCACHE="$RUNNER_TEMP/mux-go-cache"
+          mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
+          go test -count=1 -run='^TestMuxReadHandlesShortStatusHeader$' ./transport/v2ray-plugin
+
+      - name: Run the Shadowsocks v2ray-plugin case ten times
+        timeout-minutes: 12
+        working-directory: source/test
+        run: |
+          set -euo pipefail
+          export GOPATH="$RUNNER_TEMP/issue-25-plugin-go-path"
+          export GOMODCACHE="$RUNNER_TEMP/issue-25-plugin-go-modcache"
+          export GOCACHE="$RUNNER_TEMP/issue-25-plugin-go-cache"
+          mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
+          failures=0
+          for attempt in $(seq 1 10); do
+            printf '\n=== TestMihomo_ShadowsocksV2RayPlugin attempt %s/10 ===\n' "$attempt"
+            if go test -p=1 -v -mod=readonly -count=1 -timeout=60s -run='^TestMihomo_ShadowsocksV2RayPlugin$' .; then
+              printf 'plugin attempt %s: PASS\n' "$attempt" | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              failures=$((failures + 1))
+              printf 'plugin attempt %s: FAIL\n' "$attempt" | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          printf 'Shadowsocks v2ray-plugin failures: %s/10\n' "$failures" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$failures" -eq 0
+
+      - name: Run the full protocol module suite from clean Go caches
+        working-directory: source/test
+        run: |
+          set -euo pipefail
+          export GOPATH="$RUNNER_TEMP/test-go-path"
+          export GOMODCACHE="$RUNNER_TEMP/test-go-modcache"
+          export GOCACHE="$RUNNER_TEMP/test-go-cache"
+          mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
+          go version
+          go mod tidy
+          git -C "$GITHUB_WORKSPACE/source" diff --exit-code -- test/go.mod test/go.sum
+          go test -p=1 -v -mod=readonly -count=1 -timeout=25m ./...
+          go mod verify
+          printf '%s\n' \
+            'Full nested test-module suite completed from clean Go caches.' \
+            'Issue #25 selected protocol cases are also compared on exact .33 upstream and candidate sources.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Run each issue-25 protocol case independently
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        working-directory: source/test
+        run: |
+          set -euo pipefail
+          export GOPATH="$RUNNER_TEMP/issue-25-go-path"
+          export GOMODCACHE="$RUNNER_TEMP/issue-25-go-modcache"
+          export GOCACHE="$RUNNER_TEMP/issue-25-go-cache"
+          mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
+          case_status=0
+          for case_name in \
+            TestMihomo_Hysteria \
+            TestMihomo_ShadowsocksUoT \
+            TestMihomo_TrojanGrpc \
+            TestMihomo_VlessXTLS \
+            TestMihomo_VmessPacketAddr \
+            TestMihomo_VmessWebsocketXray0RTT; do
+            printf '\n=== %s ===\n' "$case_name"
+            if go test -p=1 -v -mod=readonly -count=1 -timeout=25m -run="^${case_name}$" .; then
+              printf '%s: PASS\n' "$case_name" >> "$GITHUB_STEP_SUMMARY"
+            else
+              case_status=1
+              printf '%s: FAIL\n' "$case_name" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+          upstream_sha=3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149d8
+          candidate_sha=086a62c3ce9a77f650786ae2eae92b68909d49e1
+          upstream="$RUNNER_TEMP/issue-25-upstream"
+          candidate="$RUNNER_TEMP/issue-25-candidate"
+          git init --quiet "$upstream"
+          git -C "$upstream" remote add origin https://github.com/MetaCubeX/mihomo.git
+          git -C "$upstream" fetch --quiet --depth=1 --no-tags origin "$upstream_sha"
+          git -C "$upstream" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$upstream" rev-parse HEAD)" = "$upstream_sha"
+          git init --quiet "$candidate"
+          git -C "$candidate" remote add origin https://github.com/smart-tinker/stcvrc.git
+          git -C "$candidate" fetch --quiet --depth=1 --no-tags origin "$candidate_sha"
+          git -C "$candidate" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$candidate" rev-parse HEAD)" = "$candidate_sha"
+          rm -rf "$upstream/test" "$candidate/test"
+          cp -a "$GITHUB_WORKSPACE/source/test" "$upstream/test"
+          cp -a "$GITHUB_WORKSPACE/source/test" "$candidate/test"
+          diff -qr "$upstream/test" "$candidate/test"
+          grep -Fq 'tobyxdd/hysteria@sha256:4c8c92ba4b9b405c9473d8776b613e4d776141a3fa26ae5084a19c44b49f1e35' "$candidate/test/clash_test.go"
+          grep -Fq 'ImageSingBox        = "ghcr.io/sagernet/sing-box:v1.12.0@sha256:d7403cae8ffa17529b8676402346f2ca185a56dae8d90b73822d51421a850541"' "$candidate/test/clash_test.go"
+          printf "Exact comparison: upstream %s vs MIT-LZO candidate %s; tests copied from source %s\n" "$upstream_sha" "$candidate_sha" "$SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+          run_v33_case() {
+            local case_name="$1"
+            shift
+            if [[ "$case_name" == "TestMihomo_Hysteria" ]]; then
+              STCVRC_COMPARE_V33_HYSTERIA_UDP=1 go test "$@"
+            else
+              go test "$@"
+            fi
+          }
+
+          upstream_status=0
+          cd "$upstream/test"
+          export GOPATH="$RUNNER_TEMP/issue-25-upstream-go-path"
+          export GOMODCACHE="$RUNNER_TEMP/issue-25-upstream-go-modcache"
+          export GOCACHE="$RUNNER_TEMP/issue-25-upstream-go-cache"
+          mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
+          go mod tidy
+          go mod verify
+          for baseline_case in \
+            TestMihomo_Hysteria \
+            TestMihomo_ShadowsocksUoT \
+            TestMihomo_TrojanGrpc \
+            TestMihomo_VlessXTLS \
+            TestMihomo_VmessPacketAddr \
+            TestMihomo_VmessWebsocketXray0RTT; do
+            printf "\n=== exact .33 upstream: %s ===\n" "$baseline_case"
+            if run_v33_case "$baseline_case" -p=1 -v -mod=readonly -count=1 -timeout=10m -run="^${baseline_case}$" .; then
+              printf "upstream %s: PASS\n" "$baseline_case" >> "$GITHUB_STEP_SUMMARY"
+            else
+              upstream_status=1
+              printf "upstream %s: FAIL\n" "$baseline_case" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+          candidate_status=0
+          cd "$candidate/test"
+          export GOPATH="$RUNNER_TEMP/issue-25-candidate-go-path"
+          export GOMODCACHE="$RUNNER_TEMP/issue-25-candidate-go-modcache"
+          export GOCACHE="$RUNNER_TEMP/issue-25-candidate-go-cache"
+          mkdir -p "$GOPATH" "$GOMODCACHE" "$GOCACHE"
+          go mod tidy
+          go mod verify
+          for candidate_case in \
+            TestMihomo_Hysteria \
+            TestMihomo_ShadowsocksUoT \
+            TestMihomo_TrojanGrpc \
+            TestMihomo_VlessXTLS \
+            TestMihomo_VmessPacketAddr \
+            TestMihomo_VmessWebsocketXray0RTT; do
+            printf "\n=== exact MIT-LZO .33 candidate: %s ===\n" "$candidate_case"
+            if run_v33_case "$candidate_case" -p=1 -v -mod=readonly -count=1 -timeout=10m -run="^${candidate_case}$" .; then
+              printf "candidate %s: PASS\n" "$candidate_case" >> "$GITHUB_STEP_SUMMARY"
+            else
+              candidate_status=1
+              printf "candidate %s: FAIL\n" "$candidate_case" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+          if (( upstream_status != 0 )); then
+            printf 'At least one exact .33 upstream comparison failed; see per-case results above.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if (( case_status != 0 || upstream_status != 0 || candidate_status != 0 )); then exit 1; fi
+
+  license-audit:
+    needs: source
+    if: >-
+      github.repository == 'smart-tinker/stcvrc' &&
+      !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build exact source and test actual module graph
+        run: |
+          set -euo pipefail
+          recipe="$RUNNER_TEMP/stcvrc-build-recipe"
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet "$recipe"
+          git -C "$recipe" config core.autocrlf false
+          git -C "$recipe" remote add origin https://github.com/smart-tinker/stcvrc.git
+          git -C "$recipe" fetch --quiet --depth=1 --no-tags origin "$SOURCE_SHA"
+          git -C "$recipe" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$recipe" rev-parse HEAD)" = "$SOURCE_SHA"
+          bash -n "$recipe/tools/source-build/ci.sh"
+          bash -n "$recipe/tools/source-build/collect.sh"
+          shellcheck "$recipe/tools/source-build/ci.sh"
+          shellcheck "$recipe/tools/source-build/collect.sh"
+          if GITHUB_ACTIONS=false bash "$recipe/tools/source-build/ci.sh"; then exit 1; fi
+          if GITHUB_REPOSITORY=example/untrusted bash "$recipe/tools/source-build/ci.sh"; then exit 1; fi
+          test ! -e "$RUNNER_TEMP/stcvrc-source-built"
+          bash "$recipe/tools/source-build/ci.sh"
+      - name: Collect exact source-built license package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          recipe="$RUNNER_TEMP/stcvrc-build-recipe"
+          helper="$recipe/tools/source-build/collect.sh"
+          bash -n "$helper"
+          bash "$helper"
+      - name: Remove disposable source, compiler and build directories
+        if: always()
+        run: |
+          root="$RUNNER_TEMP/stcvrc-source-built"
+          if [[ -d "$root" ]]; then chmod -R u+w -- "$root"; fi
+          rm -rf -- "$root" "$RUNNER_TEMP/stcvrc-build-recipe"
