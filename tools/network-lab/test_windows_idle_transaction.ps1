@@ -118,46 +118,50 @@ Assert-IdleTransaction ($idleGuardFailure -ceq 'Idle baseline has owned GUI proc
 Assert-IdleTransactionOrder @('capture')
 
 function New-IdleCallbackScopeProbe {
-    param($Events,$Probe)
     $capturedCallbackMarker = 'closure-local'
-    $callbackEvents = $Events
-    $callbackProbe = $Probe
     $callback = {
         param($capture)
-        $callbackEvents.Add('action')
-        $callbackProbe.entered = $true
-        $callbackProbe.localCaptured = ($capturedCallbackMarker -ceq 'closure-local')
-        try { $callbackProbe.helperAvailable = ((Get-IdleTransactionCallbackMarker) -ceq 'helper-visible') } catch { $callbackProbe.helperAvailable = $false }
+        $capture.callbackProbe.entered = $true
+        $capture.callbackProbe.events.Add('action')
+        $capture.callbackProbe.localCaptured = ($capturedCallbackMarker -ceq 'closure-local')
+        try { $capture.callbackProbe.helperAvailable = ((Get-IdleTransactionCallbackMarker) -ceq 'helper-visible') } catch { $capture.callbackProbe.helperAvailable = $false }
         throw 'synthetic-action-failure'
     }.GetNewClosure()
     return $callback
 }
 
 $script:idleTransactionEvents.Clear()
-$callbackProbe = [PSCustomObject]@{ entered = $false; localCaptured = $false; helperAvailable = $false }
-$actionCallback = New-IdleCallbackScopeProbe -Events $script:idleTransactionEvents -Probe $callbackProbe
+$script:callbackProbe = [PSCustomObject]@{ entered = $false; localCaptured = $false; helperAvailable = $false; events = $script:idleTransactionEvents }
+$actionCallback = New-IdleCallbackScopeProbe
+$controlCapture = New-IdleTransactionCapture $false
+$null = Add-Member -InputObject $controlCapture -MemberType NoteProperty -Name callbackProbe -Value $script:callbackProbe -Force
 $callbackErrorType = $null
-try { & $actionCallback $null } catch { $callbackErrorType = $_.Exception.GetBaseException().GetType().Name }
-Assert-IdleTransaction ($callbackProbe.entered -is [bool] -and $callbackProbe.entered) 'Direct closure control did not enter the callback.'
-Assert-IdleTransaction ($callbackProbe.localCaptured -is [bool] -and $callbackProbe.localCaptured) 'Direct closure control did not retain its function-local value.'
+try { & $actionCallback $controlCapture } catch { $callbackErrorType = $_.Exception.GetBaseException().GetType().Name }
+Assert-IdleTransaction ($script:callbackProbe.entered -is [bool] -and $script:callbackProbe.entered) 'Direct closure control did not enter the callback.'
+Assert-IdleTransaction ($script:callbackProbe.localCaptured -is [bool] -and $script:callbackProbe.localCaptured) 'Direct closure control did not retain its function-local value.'
 Assert-IdleTransaction ($callbackErrorType -ceq 'RuntimeException') 'Direct closure control did not propagate a terminating exception.'
 
 $script:idleTransactionEvents.Clear()
-$callbackProbe = [PSCustomObject]@{ entered = $false; localCaptured = $false; helperAvailable = $false }
-$actionCallback = New-IdleCallbackScopeProbe -Events $script:idleTransactionEvents -Probe $callbackProbe
+$script:callbackProbe = [PSCustomObject]@{ entered = $false; localCaptured = $false; helperAvailable = $false; events = $script:idleTransactionEvents }
+$actionCallback = New-IdleCallbackScopeProbe
 $actionException = $null
 $failure = $null
 try {
-    $failure = Invoke-CvrIdleTransaction -CaptureScript { $script:idleTransactionEvents.Add('capture'); New-IdleTransactionCapture $false } -ActionScript $actionCallback -RestoreScript { param($capture) $script:idleTransactionEvents.Add('restore'); 'baseline' } -VerifyScript { param($capture,$restored) $script:idleTransactionEvents.Add('verify'); $true }
+    $failure = Invoke-CvrIdleTransaction -CaptureScript {
+        $script:idleTransactionEvents.Add('capture')
+        $capture = New-IdleTransactionCapture $false
+        $null = Add-Member -InputObject $capture -MemberType NoteProperty -Name callbackProbe -Value $script:callbackProbe -Force
+        return $capture
+    } -ActionScript $actionCallback -RestoreScript { param($capture) $script:idleTransactionEvents.Add('restore'); 'baseline' } -VerifyScript { param($capture,$restored) $script:idleTransactionEvents.Add('verify'); $true }
 } catch {
     $actionException = $_.Exception.Message
 }
 if ($actionException -or $script:idleTransactionEvents -notcontains 'restore') {
     throw 'Expected behavior RED: rollback callback was skipped after action failure.'
 }
-Assert-IdleTransaction ($callbackProbe.entered -is [bool] -and $callbackProbe.entered) 'Callback body was not entered.'
-Assert-IdleTransaction ($callbackProbe.localCaptured -is [bool] -and $callbackProbe.localCaptured) 'Callback closure did not retain its captured local.'
-Assert-IdleTransaction ($callbackProbe.helperAvailable -is [bool] -and $callbackProbe.helperAvailable) 'Callback closure did not resolve the injected helper function.'
+Assert-IdleTransaction ($script:callbackProbe.entered -is [bool] -and $script:callbackProbe.entered) 'Callback body was not entered.'
+Assert-IdleTransaction ($script:callbackProbe.localCaptured -is [bool] -and $script:callbackProbe.localCaptured) 'Callback closure did not retain its captured local.'
+Assert-IdleTransaction ($script:callbackProbe.helperAvailable -is [bool] -and $script:callbackProbe.helperAvailable) 'Callback closure did not resolve the injected helper function.'
 Assert-IdleTransaction ($failure.ActionFailure -ceq 'synthetic-action-failure') 'Action failure was not retained.'
 Assert-IdleTransaction ($failure.RestoreFailure -eq $null) 'Successful rollback was reported as failed.'
 Assert-IdleTransactionOrder @('capture','action','restore','verify')
