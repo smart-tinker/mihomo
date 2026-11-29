@@ -1051,6 +1051,43 @@ exit ([int]$operatorExitCode)
 
     $operatorPreflightReceiptPath = Join-Path (Join-Path $localRoot ('preflight-idle-' + [string]$validOperatorResult.receiptId)) 'result.json'
     $operatorCaptureReceipt = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($operatorCaptureReceiptPath, [Text.UTF8Encoding]::new($false, $true))) -ErrorAction Stop
+
+    $dependencyOutputBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+    $wrongDependencyPlanSha = 'f' * 64
+    if ($wrongDependencyPlanSha -ceq [string]$validOperatorResult.planSha256) { $wrongDependencyPlanSha = 'e' * 64 }
+    $dependencyLoadError = $null
+    try {
+        $null = Invoke-CvrIdlePreflightTargetAcceptance `
+            -CaptureReceiptPath $operatorCaptureReceiptPath `
+            -PlanPath $operatorPlanPath `
+            -PreflightReceiptPath $operatorPreflightReceiptPath `
+            -ExpectedPlanSha256 $wrongDependencyPlanSha `
+            -ExpectedStageRoot $stageRoot `
+            -ExpectedPackageManifestSha256 $manifestSha256 `
+            -ExpectedTargetIdentity $targetIdentity `
+            -ExpectedPins $expectedPins `
+            -ExpectedCandidateGuiSha256 $expectedPins.gui258 `
+            -ExpectedCandidateServiceExeSha256 $expectedPins.serviceExe258 `
+            -RequiredCandidateProbes @('dns','http') `
+            -CandidateTrafficScript { throw 'Unexpected candidate action.' } `
+            -RecoveryVerificationScript { throw 'Unexpected recovery action.' } `
+            -NativeFailures ([Collections.Generic.List[string]]::new()) `
+            -NativeIntervals ([Collections.Generic.List[object]]::new()) `
+            -PhaseBoundaries ([Collections.Generic.List[object]]::new())
+        throw 'Expected the intentionally incorrect Plan SHA to be rejected.'
+    } catch {
+        $dependencyLoadError = $_
+    }
+    $dependencyOutputAfter = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+    Assert-PreflightTest (
+        $dependencyLoadError -and
+        [string]$dependencyLoadError.Exception.Message -ceq 'Idle handoff Plan or stage pin mismatch.' -and
+        [string]$dependencyLoadError.ScriptStackTrace -match 'Invoke-CvrIdlePreflightTargetTransaction' -and
+        $dependencyOutputBefore.Capture -eq $dependencyOutputAfter.Capture -and
+        $dependencyOutputBefore.Plan -eq $dependencyOutputAfter.Plan -and
+        $dependencyOutputBefore.Preflight -eq $dependencyOutputAfter.Preflight
+    ) 'The target operator did not load its stage dependencies and refuse the wrong Plan pin before action.'
+    Assert-PreflightTestSnapshot $operatorInputSnapshot $operatorTrackedPaths
     $handoffTargets = @(
         $guiPath, $serviceExePath, $programFilesPath, $serviceCorePath,
         $operatorCaptureReceipt.rollbackState.gui.backup,
