@@ -545,6 +545,23 @@ try {
     $serviceExePath = Join-Path $serviceExeDirectory 'clash-verge-service.exe'
     Write-PreflightTestFile -Path $guiPath -Bytes $pinBytes.gui258 -Protected
     Write-PreflightTestFile -Path $serviceExePath -Bytes $pinBytes.serviceExe258 -Protected
+
+    function Invoke-CvrPreimageBackupWithoutGetFileHash {
+        param([string]$Root,[string]$SourcePath,[string]$ExpectedDirectory,[string]$ExpectedSha256)
+        function Get-FileHash {
+            throw [System.Management.Automation.CommandNotFoundException]::new('Get-FileHash')
+        }
+        if ((Get-Command Get-FileHash -ErrorAction Stop).CommandType -ne 'Function') {
+            throw 'The synthetic missing-Get-FileHash guard was not installed.'
+        }
+        return Save-CvrIdleFilePreimageBackup -Root $Root -Role 'gui' -SourcePath $SourcePath -ExpectedDirectory $ExpectedDirectory -ExpectedSha256 $ExpectedSha256
+    }
+    $fileHashlessRoot = Join-Path $fixtureRoot 'file-preimage-without-get-file-hash'
+    New-PreflightTestDirectory $fileHashlessRoot
+    $guiExpectedSha256 = Get-CvrByteArraySha256 -Bytes $pinBytes.gui258
+    $fileHashlessBackup = Invoke-CvrPreimageBackupWithoutGetFileHash -Root $fileHashlessRoot -SourcePath $guiPath -ExpectedDirectory $programFilesDirectory -ExpectedSha256 $guiExpectedSha256
+    $fileHashlessBytes = Get-CvrIdleFilePreimageBackupBytes -Entry $fileHashlessBackup -Role 'gui' -ExpectedPath $guiPath -ExpectedLocalRoot $fileHashlessRoot -ExpectedDirectory $programFilesDirectory -ExpectedSha256 $guiExpectedSha256
+    Assert-PreflightTest ((Get-CvrByteArraySha256 -Bytes $fileHashlessBytes) -ceq $guiExpectedSha256) 'Idle GUI preimage backup must remain hash-verified when Get-FileHash is unavailable.'
     $pinPaths.gui258 = $guiPath
     $pinPaths.serviceExe258 = $serviceExePath
     [IO.File]::WriteAllBytes($programFilesPath, [byte[]]@(2, 5, 8, 4))
