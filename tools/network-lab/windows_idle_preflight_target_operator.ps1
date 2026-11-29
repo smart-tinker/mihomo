@@ -210,7 +210,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 throw 'Captured 2.5.8 Program Files or service core SHA does not match its independent preimage pin.'
             }
             $sourceCore = [string]$capture.pinnedFiles.candidateCore
-            if ((Get-FileHash -LiteralPath $sourceCore -Algorithm SHA256).Hash.ToLowerInvariant() -cne $candidateCoreSha) {
+            if ((Get-CvrFileSha256 -LiteralPath $sourceCore) -cne $candidateCoreSha) {
                 throw 'Staged candidate core changed after packaged Capture/Preflight.'
             }
             $null = Stop-CvrRunnerRuntime
@@ -273,7 +273,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             )) {
                 if (-not (Test-Path -LiteralPath $entry.path -PathType Leaf) -or
                     (([int](Get-Item -LiteralPath $entry.path -Force -ErrorAction Stop).Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
-                    (Get-FileHash -LiteralPath $entry.path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $entry.expected) {
+                    (Get-CvrFileSha256 -LiteralPath $entry.path) -cne $entry.expected) {
                     throw 'Candidate 2.5.10 Program Files or service core differs from its pinned SHA.'
                 }
             }

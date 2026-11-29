@@ -194,7 +194,7 @@ function Assert-CvrIdleTargetCapture {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf -ErrorAction Stop)) {
                 throw 'missing'
             }
-            $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256 -ErrorAction Stop).Hash
+            $actual = (Get-CvrFileSha256 -LiteralPath $path)
         } catch {
             throw 'Idle target pinned input verification failed.'
         }
@@ -258,7 +258,7 @@ function Assert-CvrIdleTargetCapture {
                 throw 'missing live core'
             }
             $null = Get-CvrCorePreimageBackupBytes -Entry $entry -Role $entryInfo.role
-            $liveHash = (Get-FileHash -LiteralPath $livePath -Algorithm SHA256 -ErrorAction Stop).Hash
+            $liveHash = (Get-CvrFileSha256 -LiteralPath $livePath)
             $liveSddl = (Get-Acl -LiteralPath $livePath -ErrorAction Stop).Sddl
             if ($liveHash -ine [string]$shaProperty.Value -or
                 $liveSddl -cne [string]$sddlProperty.Value) {
@@ -895,10 +895,10 @@ function Save-CvrIdlePreflightPlan {
                 $stream.Dispose()
             }
 
-            if ((Get-FileHash -LiteralPath $receiptFullPath -Algorithm SHA256 -ErrorAction Stop).Hash -ine $captureReceiptSha256) {
+            if ((Get-CvrFileSha256 -LiteralPath $receiptFullPath) -ine $captureReceiptSha256) {
                 throw 'receipt-drift'
             }
-            $planSha256 = (Get-FileHash -LiteralPath $planPath -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+            $planSha256 = (Get-CvrFileSha256 -LiteralPath $planPath)
             return [PSCustomObject]@{
                 PreparedDirectory = $preparedDirectory
                 PlanPath = $planPath
@@ -1012,7 +1012,7 @@ function Save-CvrIdleFilePreimageBackup {
         } finally { $input.Dispose() }
 
         $failureStage = 'backup-verify'
-        $backupSha = (Get-FileHash -LiteralPath $backup -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+        $backupSha = (Get-CvrFileSha256 -LiteralPath $backup)
         $failureStage = 'backup-acl'
         $backupSddl = [string](Get-Acl -LiteralPath $backup -ErrorAction Stop).Sddl
         $directorySddl = [string](Get-Acl -LiteralPath $directory -ErrorAction Stop).Sddl
@@ -1141,7 +1141,7 @@ function Restore-CvrIdleFilePreimage {
             ConvertTo-CvrIdleFileSecurity -Sddl ([string]$Entry.sddl)
         }
         Set-Acl -LiteralPath $target -AclObject $acl -ErrorAction Stop
-        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256 -ErrorAction Stop).Hash -ine $ExpectedSha256 -or
+        if ((Get-CvrFileSha256 -LiteralPath $target) -ine $ExpectedSha256 -or
             (Get-Acl -LiteralPath $target -ErrorAction Stop).Sddl -cne [string]$Entry.sddl) {
             throw 'restore verification'
         }
@@ -1196,7 +1196,7 @@ function Assert-CvrIdleRollbackState {
             $target = Get-Item -LiteralPath $item.Path -Force -ErrorAction Stop
             if ($target.PSIsContainer -or
                 (([int]$target.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
-                (Get-FileHash -LiteralPath $item.Path -Algorithm SHA256 -ErrorAction Stop).Hash -ine [string]$ExpectedPins[$item.Pin]) {
+                (Get-CvrFileSha256 -LiteralPath $item.Path) -ine [string]$ExpectedPins[$item.Pin]) {
                 throw 'target drift'
             }
             $null = Get-CvrIdleFilePreimageBackupBytes -Entry $entry -Role $item.Role -ExpectedPath $item.Path -ExpectedLocalRoot $localRoot -ExpectedDirectory $item.Directory -ExpectedSha256 ([string]$ExpectedPins[$item.Pin])
