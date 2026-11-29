@@ -144,6 +144,61 @@ class LabTests(unittest.TestCase):
             lab.PORTS.update(original_ports)
             lab.TARGET = original_target
 
+    def test_mixed_port_exhaustion_reports_sanitized_bind_code(self):
+        original_ports, original_target = lab.PORTS.copy(), lab.TARGET
+        sockets = []
+        next_tcp_port = [52000]
+        failed_protocols = []
+
+        class FakeSocket:
+            def __init__(self, protocol):
+                self.protocol = protocol
+                self.port = None
+                self.closed = False
+
+            def bind(self, address):
+                host, requested_port = address
+                if host != lab.HOST:
+                    raise AssertionError("allocator changed its loopback host")
+                if requested_port == 0:
+                    if self.protocol == "tcp":
+                        next_tcp_port[0] += 1
+                        self.port = next_tcp_port[0]
+                    else:
+                        self.port = 53000
+                    return
+                failed_protocols.append(self.protocol)
+                raise OSError(10048, "synthetic bind collision at port")
+
+            def getsockname(self):
+                return (lab.HOST, self.port)
+
+            def close(self):
+                self.closed = True
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                self.close()
+
+        def socket_factory(family=socket.AF_INET, socket_type=socket.SOCK_STREAM, *args, **kwargs):
+            protocol = "udp" if socket_type == socket.SOCK_DGRAM else "tcp"
+            result = FakeSocket(protocol)
+            sockets.append(result)
+            return result
+
+        try:
+            with mock.patch.object(lab.socket, "socket", side_effect=socket_factory):
+                with self.assertRaisesRegex(OSError, r"last bind error type=OSError errno=10048") as failure:
+                    lab.select_ports()
+            self.assertGreaterEqual(len(failed_protocols), 32)
+            self.assertNotIn("synthetic", str(failure.exception))
+            self.assertTrue(sockets and all(item.closed for item in sockets))
+        finally:
+            lab.PORTS.update(original_ports)
+            lab.TARGET = original_target
+
     def setUp(self):
         self.configs = lab.configs("/temporary/lab", "TEST CA", "test-uuid", {"A": 20001, "B": 20002})
 
