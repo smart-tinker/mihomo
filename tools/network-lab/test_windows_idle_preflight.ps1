@@ -1274,7 +1274,21 @@ exit ([int]$operatorExitCode)
         RestoreScript = $restoreAction
         VerifyScript = $verifyRestore
     }
-    $handoff = Invoke-CvrIdlePreflightTargetTransaction @transactionArguments
+    function Invoke-PreflightTransactionInStageScope {
+    param([System.Collections.IDictionary]$Arguments)
+    foreach ($name in @(
+        'windows_core_preimage_paths.ps1',
+        'windows_idle_baseline_guard.ps1',
+        'windows_legacy_state_transaction.ps1',
+        'windows_idle_transaction.ps1',
+        'windows_idle_capture_operator.ps1',
+        'windows_idle_target_runtime.ps1'
+    )) {
+        . (Join-Path $stageRoot ('tools\network-lab\' + $name))
+    }
+    return Invoke-CvrIdlePreflightTargetTransaction @Arguments
+}
+$handoff = Invoke-PreflightTransactionInStageScope -Arguments $transactionArguments
     $handoffAccepted = (
         $handoff.status -ceq 'PASS' -and
         $null -eq $handoff.actionErrorType -and
