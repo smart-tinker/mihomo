@@ -26,22 +26,42 @@ def select_ports():
     with contextlib.ExitStack() as stack:
         for name in PORTS:
             if name == "core":
+                last_error = None
+                last_error_stage = "tcp-ephemeral"
                 for _ in range(32):
                     candidate = contextlib.ExitStack()
                     try:
+                        last_error_stage = "tcp-ephemeral"
                         tcp = candidate.enter_context(socket.socket())
                         tcp.bind((HOST, 0))
                         port = tcp.getsockname()[1]
+                        last_error_stage = "udp-mixed"
                         udp = candidate.enter_context(socket.socket(socket.AF_INET, socket.SOCK_DGRAM))
                         udp.bind((HOST, port))
-                    except OSError:
+                    except OSError as error:
+                        last_error = error
                         candidate.close()
                         continue
                     stack.enter_context(candidate)
                     PORTS[name] = port
                     break
                 else:
-                    raise OSError("Could not reserve a TCP/UDP port for the mixed listener")
+                    if last_error is None:
+                        raise OSError("Could not reserve a TCP/UDP port for the mixed listener after 32 attempts")
+                    error_type = type(last_error).__name__
+                    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.]{0,63}", error_type):
+                        error_type = "OSError"
+                    codes = []
+                    if isinstance(last_error.errno, int):
+                        codes.append(f"errno={last_error.errno}")
+                    winerror = getattr(last_error, "winerror", None)
+                    if isinstance(winerror, int):
+                        codes.append(f"winerror={winerror}")
+                    code_summary = " ".join(codes) if codes else "code=unknown"
+                    raise OSError(
+                        "Could not reserve a TCP/UDP port for the mixed listener after 32 attempts; "
+                        f"last bind error type={error_type} {code_summary} stage={last_error_stage}"
+                    ) from None
                 continue
             reservation = stack.enter_context(socket.socket())
             reservation.bind((HOST, 0))
