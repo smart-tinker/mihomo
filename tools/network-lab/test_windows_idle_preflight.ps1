@@ -1912,6 +1912,35 @@ exit ([int]$operatorExitCode)
         if ($junctionCreated) { [IO.Directory]::Delete($reparseWindowStateRoot, $false) }
     }
 
+} catch {
+    $failure = $_
+    $failureType = 'other'
+    $failureLine = 'unknown'
+    try {
+        $candidateType = [string]$failure.Exception.GetType().Name
+        if ($candidateType -match '^[A-Za-z][A-Za-z0-9]{0,63}    } finally {
+        try {
+            if (Test-Path -LiteralPath $fixtureRoot -PathType Container) {
+                Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop
+            }
+        } finally {
+            $env:APPDATA = $originalAppData
+            $env:ProgramData = $originalProgramData
+        }
+    }
+}
+Write-Output 'Windows public Capture/Plan/Preflight operator passed synthetic owner, service, alpha-core, stage-pin, idle, receipt-schema, restore, reparse, drift, refusal, and cleanup checks.'
+) { $failureType = $candidateType }
+        $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
+        if ($candidateLine -ge 1 -and $candidateLine -le 2500) {
+            $failureLine = [string]$candidateLine
+        } else {
+            $frames = [regex]::Matches([string]$failure.ScriptStackTrace, 'test_windows_idle_preflight\.ps1: line (\d{1,5})', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            if ($frames.Count -gt 0) { $failureLine = $frames[$frames.Count - 1].Groups[1].Value }
+        }
+    } catch {}
+    Write-Output ('idle-preflight-fixture: failure type=' + $failureType + ' line=' + $failureLine)
+    throw
 } finally {
     try {
         if ($legacyFixture) { Remove-CvrSyntheticLegacyPreimage -Fixture $legacyFixture }
