@@ -983,32 +983,25 @@ exit ([int]$operatorExitCode)
         [string]$validOperatorResult.receiptId -match '^[0-9a-f]{32}$' -and
         [string]::IsNullOrEmpty($validOperator.StdErr)
     ) ("The public Capture operator did not complete Capture/Plan/Preflight with distinct PASS evidence. status=$observedStatus reason=$observedReason result=$observedResult resultExit=$observedResultExitCode processExit=$observedProcessExitCode timedOut=$observedTimedOut childStopped=$observedChildStopped childExitCode=$observedChildExitCode stderrPresent=$stderrPresent.")
-    $disclosureMarkers = [ordered]@{
-        stageRoot = [bool]$validOperator.StdOut.Contains($stageRoot)
-        seedPath = [bool]$validOperator.StdOut.Contains($seedPath)
-        targetIdentity = [bool]$validOperator.StdOut.Contains($targetIdentity)
-        serviceImage = [bool]$validOperator.StdOut.Contains($pinPaths.serviceExe258)
-        programFiles = [bool]$validOperator.StdOut.Contains($programFilesPath)
-        ownerSid = [bool]$validOperator.StdOut.Contains([string]$seedRequest.Observer.ExpectedOwnerSid)
-        marker8101 = [bool]$validOperator.StdOut.Contains('8101')
-        marker8102 = [bool]$validOperator.StdOut.Contains('8102')
-    }
-    $disclosureDiagnostic = @(
-        foreach ($marker in $disclosureMarkers.GetEnumerator()) {
-            $flag = if ($marker.Value) { 'true' } else { 'false' }
-            "$($marker.Key)=$flag"
-        }
-    ) -join ' '
+    $expectedPublicFields = @('childExitCode','childStopped','exitCode','planSha256','reason','receiptId','result','sourceManifestSha256','status','timedOut')
+    $actualPublicFields = @($validOperatorResult.PSObject.Properties.Name | Sort-Object)
     Assert-PreflightTest (
-        -not $disclosureMarkers.stageRoot -and
-        -not $disclosureMarkers.seedPath -and
-        -not $disclosureMarkers.targetIdentity -and
-        -not $disclosureMarkers.serviceImage -and
-        -not $disclosureMarkers.programFiles -and
-        -not $disclosureMarkers.ownerSid -and
-        -not $disclosureMarkers.marker8101 -and
-        -not $disclosureMarkers.marker8102
-    ) ("Capture operator disclosure marker booleans: " + $disclosureDiagnostic)
+        ($actualPublicFields -join '|') -ceq ($expectedPublicFields -join '|')
+    ) 'The public Capture operator returned an unexpected field set.'
+    $publicDataWithoutOpaqueTokens = $validOperator.StdOut
+    foreach ($field in @('receiptId','planSha256','sourceManifestSha256')) {
+        $publicDataWithoutOpaqueTokens = $publicDataWithoutOpaqueTokens.Replace([string]$validOperatorResult.$field, '')
+    }
+    Assert-PreflightTest (
+        -not $validOperator.StdOut.Contains($stageRoot) -and
+        -not $validOperator.StdOut.Contains($seedPath) -and
+        -not $validOperator.StdOut.Contains($targetIdentity) -and
+        -not $validOperator.StdOut.Contains($pinPaths.serviceExe258) -and
+        -not $validOperator.StdOut.Contains($programFilesPath) -and
+        -not $validOperator.StdOut.Contains([string]$seedRequest.Observer.ExpectedOwnerSid) -and
+        -not $publicDataWithoutOpaqueTokens.Contains('8101') -and
+        -not $publicDataWithoutOpaqueTokens.Contains('8102')
+    ) 'The public Capture operator disclosed protected target data.'
 
     $operatorOutputsAfter = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
     Assert-PreflightTest (
