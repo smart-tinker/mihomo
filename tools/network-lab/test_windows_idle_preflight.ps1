@@ -957,7 +957,9 @@ exit ([int]$operatorExitCode)
     $operatorOutputsBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
     $operatorCaptureDirectoriesBefore = @(Get-ChildItem -LiteralPath $localRoot -Directory -Filter 'capture-idle-*' -ErrorAction Stop | ForEach-Object { $_.FullName })
     $operatorPlanDirectoriesBefore = @(Get-ChildItem -LiteralPath $localRoot -Directory -Filter 'prepared-idle-*' -ErrorAction Stop | ForEach-Object { $_.FullName })
+    Write-Output 'idle-preflight-fixture: before-valid-capture'
     $validOperator = Invoke-CaptureOperatorScenario -Name 'valid' -Scenario (New-CaptureOperatorScenario)
+    Write-Output 'idle-preflight-fixture: after-valid-capture'
     $validOperatorResult = $validOperator.Document
     $observedStatus = if ($validOperatorResult -and [string]$validOperatorResult.status -in @('COMPLETE','REFUSED','INCOMPLETE')) { [string]$validOperatorResult.status } else { 'other' }
     $observedReason = if ($validOperatorResult -and [string]$validOperatorResult.reason -match '^[a-z][a-z0-9-]{0,63}$') { [string]$validOperatorResult.reason } else { 'other' }
@@ -985,23 +987,42 @@ exit ([int]$operatorExitCode)
     ) ("The public Capture operator did not complete Capture/Plan/Preflight with distinct PASS evidence. status=$observedStatus reason=$observedReason result=$observedResult resultExit=$observedResultExitCode processExit=$observedProcessExitCode timedOut=$observedTimedOut childStopped=$observedChildStopped childExitCode=$observedChildExitCode stderrPresent=$stderrPresent.")
     $expectedPublicFields = @('childExitCode','childStopped','exitCode','planSha256','reason','receiptId','result','sourceManifestSha256','status','timedOut')
     $actualPublicFields = @($validOperatorResult.PSObject.Properties.Name | Sort-Object)
-    Assert-PreflightTest (
-        ($actualPublicFields -join '|') -ceq ($expectedPublicFields -join '|')
-    ) 'The public Capture operator returned an unexpected field set.'
+    $publicSchemaMatches = ($actualPublicFields -join '|') -ceq ($expectedPublicFields -join '|')
+    Write-Output ('idle-preflight-fixture: public-schema=' + $publicSchemaMatches.ToString().ToLowerInvariant())
+    Assert-PreflightTest $publicSchemaMatches 'The public Capture operator returned an unexpected field set.'
+    Write-Output 'idle-preflight-fixture: public-schema-asserted'
     $publicDataWithoutOpaqueTokens = $validOperator.StdOut
     foreach ($field in @('receiptId','planSha256','sourceManifestSha256')) {
         $publicDataWithoutOpaqueTokens = $publicDataWithoutOpaqueTokens.Replace([string]$validOperatorResult.$field, '')
     }
+    $disclosureFlags = [ordered]@{
+        stageRoot = [bool]$validOperator.StdOut.Contains($stageRoot)
+        seedPath = [bool]$validOperator.StdOut.Contains($seedPath)
+        targetIdentity = [bool]$validOperator.StdOut.Contains($targetIdentity)
+        serviceImage = [bool]$validOperator.StdOut.Contains($pinPaths.serviceExe258)
+        programFiles = [bool]$validOperator.StdOut.Contains($programFilesPath)
+        ownerSid = [bool]$validOperator.StdOut.Contains([string]$seedRequest.Observer.ExpectedOwnerSid)
+        marker8101 = [bool]$publicDataWithoutOpaqueTokens.Contains('8101')
+        marker8102 = [bool]$publicDataWithoutOpaqueTokens.Contains('8102')
+    }
+    $safeFlags = @(
+        foreach ($marker in $disclosureFlags.GetEnumerator()) {
+            $flag = if ($marker.Value) { 'true' } else { 'false' }
+            "$($marker.Key)=$flag"
+        }
+    ) -join ' '
+    Write-Output ('idle-preflight-fixture: disclosure-flags ' + $safeFlags)
     Assert-PreflightTest (
-        -not $validOperator.StdOut.Contains($stageRoot) -and
-        -not $validOperator.StdOut.Contains($seedPath) -and
-        -not $validOperator.StdOut.Contains($targetIdentity) -and
-        -not $validOperator.StdOut.Contains($pinPaths.serviceExe258) -and
-        -not $validOperator.StdOut.Contains($programFilesPath) -and
-        -not $validOperator.StdOut.Contains([string]$seedRequest.Observer.ExpectedOwnerSid) -and
-        -not $publicDataWithoutOpaqueTokens.Contains('8101') -and
-        -not $publicDataWithoutOpaqueTokens.Contains('8102')
+        -not $disclosureFlags.stageRoot -and
+        -not $disclosureFlags.seedPath -and
+        -not $disclosureFlags.targetIdentity -and
+        -not $disclosureFlags.serviceImage -and
+        -not $disclosureFlags.programFiles -and
+        -not $disclosureFlags.ownerSid -and
+        -not $disclosureFlags.marker8101 -and
+        -not $disclosureFlags.marker8102
     ) 'The public Capture operator disclosed protected target data.'
+    Write-Output 'idle-preflight-fixture: disclosure-asserted'
 
     $operatorOutputsAfter = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
     Assert-PreflightTest (
