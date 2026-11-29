@@ -1087,6 +1087,45 @@ exit ([int]$operatorExitCode)
         $dependencyOutputBefore.Plan -eq $dependencyOutputAfter.Plan -and
         $dependencyOutputBefore.Preflight -eq $dependencyOutputAfter.Preflight
     ) 'The target operator did not load its stage dependencies and refuse the wrong Plan pin before action.'
+
+    $wrongTargetPins = [ordered]@{}
+    foreach ($pinName in $expectedPins.Keys) { $wrongTargetPins[$pinName] = [string]$expectedPins[$pinName] }
+    $wrongTargetPinValue = '0' * 64
+    if ($wrongTargetPinValue -ceq [string]$expectedPins.candidateCore) { $wrongTargetPinValue = '1' * 64 }
+    $wrongTargetPins['candidateCore'] = $wrongTargetPinValue
+    $pinMismatchOutputBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+    $pinMismatchError = $null
+    try {
+        $null = Invoke-CvrIdlePreflightTargetAcceptance `
+            -CaptureReceiptPath $operatorCaptureReceiptPath `
+            -PlanPath $operatorPlanPath `
+            -PreflightReceiptPath $operatorPreflightReceiptPath `
+            -ExpectedPlanSha256 ([string]$validOperatorResult.planSha256) `
+            -ExpectedStageRoot $stageRoot `
+            -ExpectedPackageManifestSha256 $manifestSha256 `
+            -ExpectedTargetIdentity $targetIdentity `
+            -ExpectedPins $wrongTargetPins `
+            -ExpectedCandidateGuiSha256 $expectedPins.gui258 `
+            -ExpectedCandidateServiceExeSha256 $expectedPins.serviceExe258 `
+            -RequiredCandidateProbes @('dns','http') `
+            -CandidateTrafficScript { throw 'Unexpected candidate action.' } `
+            -RecoveryVerificationScript { throw 'Unexpected recovery action.' } `
+            -NativeFailures ([Collections.Generic.List[string]]::new()) `
+            -NativeIntervals ([Collections.Generic.List[object]]::new()) `
+            -PhaseBoundaries ([Collections.Generic.List[object]]::new())
+        throw 'Expected the intentionally incorrect candidate pin to be rejected.'
+    } catch {
+        $pinMismatchError = $_
+    }
+    $pinMismatchOutputAfter = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+    Assert-PreflightTest (
+        $pinMismatchError -and
+        [string]$pinMismatchError.Exception.Message -ceq 'Idle handoff pins differ from the approved inputs.' -and
+        [string]$pinMismatchError.ScriptStackTrace -match 'Invoke-CvrIdlePreflightTargetTransaction' -and
+        $pinMismatchOutputBefore.Capture -eq $pinMismatchOutputAfter.Capture -and
+        $pinMismatchOutputBefore.Plan -eq $pinMismatchOutputAfter.Plan -and
+        $pinMismatchOutputBefore.Preflight -eq $pinMismatchOutputAfter.Preflight
+    ) 'The target operator did not preserve the expected pin set and reject pin drift before action.'
     Assert-PreflightTestSnapshot $operatorInputSnapshot $operatorTrackedPaths
     $handoffTargets = @(
         $guiPath, $serviceExePath, $programFilesPath, $serviceCorePath,
