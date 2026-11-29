@@ -1,16 +1,38 @@
 # Get-Acl and Set-Acl must load from this PowerShell host, not an inherited module path.
 Import-Module -Name (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1') -ErrorAction Stop
 
+function Get-CvrIdleCallbackFunctionContext {
+    $functions = @{}
+    foreach ($functionInfo in Get-Command -CommandType Function) {
+        $functions[$functionInfo.Name] = $functionInfo.ScriptBlock
+    }
+    return ,$functions
+}
+
+function Invoke-CvrIdleCallback {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)][scriptblock]$Callback,
+        [System.Collections.IDictionary]$FunctionContext,
+        [object[]]$Arguments = @()
+    )
+    if ($null -eq $FunctionContext) { $FunctionContext = Get-CvrIdleCallbackFunctionContext }
+    $variables = [Collections.Generic.List[System.Management.Automation.PSVariable]]::new()
+    $Callback.InvokeWithContext($FunctionContext, $variables, $Arguments)
+}
+
 function Invoke-CvrIdleTransaction {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)][scriptblock]$CaptureScript,
         [Parameter(Mandatory = $true)][scriptblock]$ActionScript,
         [Parameter(Mandatory = $true)][scriptblock]$RestoreScript,
-        [Parameter(Mandatory = $true)][scriptblock]$VerifyScript
+        [Parameter(Mandatory = $true)][scriptblock]$VerifyScript,
+        [System.Collections.IDictionary]$CallbackFunctions
     )
 
-    $capturedBaseline = & $CaptureScript
+    if ($null -eq $CallbackFunctions) { $CallbackFunctions = Get-CvrIdleCallbackFunctionContext }
+    $capturedBaseline = Invoke-CvrIdleCallback -Callback $CaptureScript -FunctionContext $CallbackFunctions -Arguments @()
     $intent = $capturedBaseline.PSObject.Properties['coreShouldBeRunning']
     if (-not $intent -or $intent.Value -isnot [bool] -or $intent.Value) {
         throw 'Idle transaction requires a captured strict false intent.'
@@ -27,7 +49,7 @@ function Invoke-CvrIdleTransaction {
 
     $actionResult = $null
     $actionFailure = $null
-    try { $actionResult = & $ActionScript $capturedBaseline }
+    try { $actionResult = Invoke-CvrIdleCallback -Callback $ActionScript -FunctionContext $CallbackFunctions -Arguments @($capturedBaseline) }
     catch {
         $actionFailure = $_.Exception.Message
         if (-not $actionFailure) { $actionFailure = 'Action callback failed without a message.' }
@@ -56,7 +78,7 @@ function Invoke-CvrIdleTransaction {
 
     $restoreResult = $null
     $restoreFailure = $null
-    try { $restoreResult = & $RestoreScript $capturedBaseline }
+    try { $restoreResult = Invoke-CvrIdleCallback -Callback $RestoreScript -FunctionContext $CallbackFunctions -Arguments @($capturedBaseline) }
     catch {
         $restoreFailure = $_.Exception.Message
         if (-not $restoreFailure) { $restoreFailure = 'Restore callback failed without a message.' }
@@ -64,7 +86,7 @@ function Invoke-CvrIdleTransaction {
 
     if ($null -eq $restoreFailure) {
         try {
-            $verified = & $VerifyScript $capturedBaseline $restoreResult
+            $verified = Invoke-CvrIdleCallback -Callback $VerifyScript -FunctionContext $CallbackFunctions -Arguments @($capturedBaseline, $restoreResult)
             if ($verified -isnot [bool] -or -not $verified) {
                 throw 'Idle transaction restore verification did not pass.'
             }
@@ -285,10 +307,12 @@ function Invoke-CvrIdleTargetTransaction {
         [Parameter(Mandatory = $true)][System.Collections.IDictionary]$ExpectedPins,
         [Parameter(Mandatory = $true)][scriptblock]$ActionScript,
         [Parameter(Mandatory = $true)][scriptblock]$RestoreScript,
-        [Parameter(Mandatory = $true)][scriptblock]$VerifyScript
+        [Parameter(Mandatory = $true)][scriptblock]$VerifyScript,
+        [System.Collections.IDictionary]$CallbackFunctions
     )
 
-    $capturedBaseline = & $CaptureScript
+    if ($null -eq $CallbackFunctions) { $CallbackFunctions = Get-CvrIdleCallbackFunctionContext }
+    $capturedBaseline = Invoke-CvrIdleCallback -Callback $CaptureScript -FunctionContext $CallbackFunctions -Arguments @()
     $targetCaptureValid = Assert-CvrIdleTargetCapture -Capture $capturedBaseline -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins
     if ($targetCaptureValid -isnot [bool] -or -not $targetCaptureValid) {
         throw 'Idle target capture validation did not pass.'
@@ -297,7 +321,7 @@ function Invoke-CvrIdleTargetTransaction {
     $validatedCaptureScript = { $validatedCapture }
     $validatedCaptureScript = $validatedCaptureScript.GetNewClosure()
 
-    $transaction = Invoke-CvrIdleTransaction -CaptureScript $validatedCaptureScript -ActionScript $ActionScript -RestoreScript $RestoreScript -VerifyScript $VerifyScript
+    $transaction = Invoke-CvrIdleTransaction -CaptureScript $validatedCaptureScript -ActionScript $ActionScript -RestoreScript $RestoreScript -VerifyScript $VerifyScript -CallbackFunctions $CallbackFunctions
     return $transaction
 }
 
@@ -1417,9 +1441,11 @@ function Invoke-CvrIdlePreflightTargetTransaction {
         [Parameter(Mandatory = $true)][scriptblock]$ActionScript,
         [Parameter(Mandatory = $true)][scriptblock]$CandidateCheckScript,
         [Parameter(Mandatory = $true)][scriptblock]$RestoreScript,
-        [Parameter(Mandatory = $true)][scriptblock]$VerifyScript
+        [Parameter(Mandatory = $true)][scriptblock]$VerifyScript,
+        [System.Collections.IDictionary]$CallbackFunctions
     )
 
+    if ($null -eq $CallbackFunctions) { $CallbackFunctions = Get-CvrIdleCallbackFunctionContext }
     $binding = $null
     $openFiles = [Collections.Generic.List[IO.FileStream]]::new()
     $handoffState = [PSCustomObject]@{
@@ -1512,7 +1538,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
         $null = Assert-CvrIdleTargetCapture -Capture $capture -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins
         $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $ExpectedPins -ExpectedLocalRoot $localRoot
 
-        # Keep synchronous callbacks in the staged scope; PS 5.1 closures hide dot-sourced helpers.
+        # PS 5.1 closures capture locals but hide dot-sourced helper functions.
         $actionClosure = {
             param($unused)
             try {
@@ -1524,8 +1550,8 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                     SourceManifestSha256 = $binding.SourceManifestSha256
                     ExpectedPins = $contextPins
                 }
-                $handoffState.ActionResult = & $ActionScript $context
-                $candidateAccepted = & $CandidateCheckScript $context $handoffState.ActionResult
+                $handoffState.ActionResult = Invoke-CvrIdleCallback -Callback $ActionScript -FunctionContext $CallbackFunctions -Arguments @($context)
+                $candidateAccepted = Invoke-CvrIdleCallback -Callback $CandidateCheckScript -FunctionContext $CallbackFunctions -Arguments @($context, $handoffState.ActionResult)
                 if ($candidateAccepted -isnot [bool] -or -not $candidateAccepted) {
                     throw 'Candidate acceptance check did not pass.'
                 }
@@ -1534,7 +1560,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                 $handoffState.ActionErrorType = $_.Exception.GetBaseException().GetType().Name
                 throw 'candidate-action'
             }
-        }
+        }.GetNewClosure()
         $restoreClosure = {
             param($unused)
             try {
@@ -1546,19 +1572,19 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                     SourceManifestSha256 = $binding.SourceManifestSha256
                     ExpectedPins = $contextPins
                 }
-                $restoreResult = & $RestoreScript $context $handoffState.ActionResult
+                $restoreResult = Invoke-CvrIdleCallback -Callback $RestoreScript -FunctionContext $CallbackFunctions -Arguments @($context, $handoffState.ActionResult)
                 return $restoreResult
             } catch {
                 $handoffState.RestoreErrorType = $_.Exception.GetBaseException().GetType().Name
                 throw 'restore-callback'
             }
-        }
+        }.GetNewClosure()
         $verifyClosure = {
             param($unused, $restoreResult)
             try {
                 $null = Assert-CvrIdleTargetCapture -Capture $capture -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins
                 $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $ExpectedPins -ExpectedLocalRoot $localRoot
-                $freshAfter = & $RefreshObservationScript $capture
+                $freshAfter = Invoke-CvrIdleCallback -Callback $RefreshObservationScript -FunctionContext $CallbackFunctions -Arguments @($capture)
                 $null = Assert-CvrIdleFreshObservation -Capture $capture -Fresh $freshAfter
                 $contextPins = [ordered]@{}
                 foreach ($pinName in $ExpectedPins.Keys) { $contextPins[$pinName] = [string]$ExpectedPins[$pinName] }
@@ -1568,22 +1594,22 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                     SourceManifestSha256 = $binding.SourceManifestSha256
                     ExpectedPins = $contextPins
                 }
-                $verified = & $VerifyScript $context $restoreResult $handoffState.ActionResult
+                $verified = Invoke-CvrIdleCallback -Callback $VerifyScript -FunctionContext $CallbackFunctions -Arguments @($context, $restoreResult, $handoffState.ActionResult)
                 if ($verified -isnot [bool] -or -not $verified) { throw 'Caller restore verification did not pass.' }
                 return [bool]$true
             } catch {
                 $handoffState.VerifyErrorType = $_.Exception.GetBaseException().GetType().Name
                 throw 'restore-verification'
             }
-        }
+        }.GetNewClosure()
         $captureScript = {
             $null = Assert-CvrIdleTargetCapture -Capture $capture -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins
             $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $ExpectedPins -ExpectedLocalRoot $localRoot
-            $freshBefore = & $RefreshObservationScript $capture
+            $freshBefore = Invoke-CvrIdleCallback -Callback $RefreshObservationScript -FunctionContext $CallbackFunctions -Arguments @($capture)
             $null = Assert-CvrIdleFreshObservation -Capture $capture -Fresh $freshBefore -RequireSameServicePid
             return $capture
-        }
-        $transaction = Invoke-CvrIdleTargetTransaction -CaptureScript $captureScript -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins -ActionScript $actionClosure -RestoreScript $restoreClosure -VerifyScript $verifyClosure
+        }.GetNewClosure()
+        $transaction = Invoke-CvrIdleTargetTransaction -CaptureScript $captureScript -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins -ActionScript $actionClosure -RestoreScript $restoreClosure -VerifyScript $verifyClosure -CallbackFunctions $CallbackFunctions
         return [PSCustomObject]@{
             status = if ($transaction.RestoreFailure) { 'RESTORE_FAILED' } elseif ($transaction.ActionFailure) { 'ACTION_FAILED_RESTORED' } else { 'PASS' }
             actionErrorType = $handoffState.ActionErrorType

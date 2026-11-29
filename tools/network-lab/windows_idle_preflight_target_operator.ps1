@@ -103,12 +103,14 @@ function Assert-CvrIdleCandidateTrafficVerification {
 function Invoke-CvrIdleStoppedMutation {
     param(
         [Parameter(Mandatory)][scriptblock]$StopScript,
-        [Parameter(Mandatory)][scriptblock]$MutationScript
+        [Parameter(Mandatory)][scriptblock]$MutationScript,
+        [System.Collections.IDictionary]$CallbackFunctions
     )
-    try { $null = & $StopScript } catch {
+    if ($null -eq $CallbackFunctions) { $CallbackFunctions = Get-CvrIdleCallbackFunctionContext }
+    try { $null = Invoke-CvrIdleCallback -Callback $StopScript -FunctionContext $CallbackFunctions } catch {
         throw [System.InvalidOperationException]::new('Rollback stopped-state proof failed.')
     }
-    & $MutationScript
+    Invoke-CvrIdleCallback -Callback $MutationScript -FunctionContext $CallbackFunctions
 }
 
 function Invoke-CvrIdlePreflightTargetAcceptance {
@@ -166,6 +168,10 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             . $path
         }
 
+    $callbackFunctions = @{}
+    foreach ($functionInfo in Get-Command -CommandType Function) {
+        $callbackFunctions[$functionInfo.Name] = $functionInfo.ScriptBlock
+    }
     $runtimeLists = [PSCustomObject]@{
         NativeFailures = $NativeFailures
         NativeIntervals = $NativeIntervals
@@ -192,10 +198,11 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         ExpectedPackageManifestSha256 = $verifiedPackageManifestSha256
         ExpectedTargetIdentity = $ExpectedTargetIdentity
         ExpectedPins = $normalizedExpectedPins
+        CallbackFunctions = $callbackFunctions
         RefreshObservationScript = {
             param($capture)
             Get-CvrIdleOperatorFreshObservation -Capture $capture -ExpectedPins $refreshPins
-        }
+        }.GetNewClosure()
         ActionScript = {
             param($context)
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
@@ -242,7 +249,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             }
             $trafficStartedUtc = [DateTime]::UtcNow
             $trafficVerification = $null
-            try { $trafficVerification = & $candidateTrafficScript $callbackRequest }
+            try { $trafficVerification = Invoke-CvrIdleCallback -Callback $candidateTrafficScript -FunctionContext $callbackFunctions -Arguments @($callbackRequest) }
             finally { $trafficCompletedUtc = [DateTime]::UtcNow }
             return [PSCustomObject]@{
                 version = '2.5.10'
@@ -254,7 +261,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 trafficStartedUtc = $trafficStartedUtc
                 trafficCompletedUtc = $trafficCompletedUtc
             }
-        }
+        }.GetNewClosure()
         CandidateCheckScript = {
             param($context,$actionResult)
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
@@ -285,7 +292,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $null = Assert-CvrIdleBaseline @candidateIdleObservation
             $null = Stop-CvrRunnerRuntime
             return [bool]$true
-        }
+        }.GetNewClosure()
         RestoreScript = {
             param($context,$actionResult)
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
@@ -295,15 +302,15 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $expectedServiceExecutableDirectory = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'clash-verge-service\bin'))
             $restoreErrors = [Collections.Generic.List[string]]::new()
             $restoreState = [PSCustomObject]@{ recoveryVerificationErrorType=$null }
-            $stopScript = { Stop-CvrRunnerRuntime }
+            $stopScript = { Stop-CvrRunnerRuntime }.GetNewClosure()
 
             $installRestore = {
                 try {
                     $installRecovered = Invoke-CvrInstaller -Version '2.5.8' -Arguments @('/S','/P','/UPDATE','/NS') -PreserveCorePair
                     if ([IO.Path]::GetFullPath($installRecovered) -ine $installDirectory) { throw 'install-directory' }
                 } catch { $restoreErrors.Add('installer:' + $_.Exception.GetBaseException().GetType().Name) }
-            }
-            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $installRestore
+            }.GetNewClosure()
+            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $installRestore -CallbackFunctions $callbackFunctions
 
             $preimageRestore = {
                 try {
@@ -328,14 +335,14 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                             expectedServiceCoreSha256 = [string]$capture.corePair.service.sha256
                             recoveryServiceCorePreimagePath = [string]$capture.corePair.service.backup
                         }
-                        $recoveryVerified = & $recoveryVerificationScript $recoveryRequest
+                        $recoveryVerified = Invoke-CvrIdleCallback -Callback $recoveryVerificationScript -FunctionContext $callbackFunctions -Arguments @($recoveryRequest)
                         if ($recoveryVerified -isnot [bool] -or -not $recoveryVerified) { throw 'Recovery acceptance callback did not pass.' }
                     } catch { $restoreState.recoveryVerificationErrorType = $_.Exception.GetBaseException().GetType().Name }
                 } else {
                     $restoreState.recoveryVerificationErrorType = 'PreimageRestoreIncomplete'
                 }
-            }
-            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore
+            }.GetNewClosure()
+            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions
 
             $finalRestore = {
                 try {
@@ -374,13 +381,13 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 if ($restoreState.recoveryVerificationErrorType) { $restoreErrors.Add('recovery-verification:' + $restoreState.recoveryVerificationErrorType) }
                 if ($restoreErrors.Count) { throw ('RestoreVerificationFailure:' + ($restoreErrors -join ',')) }
                 return $restored
-            }
-            return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore
-        }
+            }.GetNewClosure()
+            return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore -CallbackFunctions $callbackFunctions
+        }.GetNewClosure()
         VerifyScript = {
             param($context,$restored,$actionResult)
             return Assert-CvrIdlePackagedRestoreState -Context $context -Restored $restored
-        }
+        }.GetNewClosure()
     }
     $targetTransactionResult = Invoke-CvrIdlePreflightTargetTransaction @targetTransactionArguments
     return [PSCustomObject]@{
