@@ -1292,7 +1292,7 @@ exit ([int]$operatorExitCode)
         return Invoke-CvrIdlePreflightTargetTransaction @Transaction
     }
     # Prevent script-scope helpers from masking closure scope loss in the staged operator.
-    $captureAssertFunction = 'Function:\\Assert-CvrIdleTargetCapture'
+    $captureAssertFunction = 'Function:\Assert-CvrIdleTargetCapture'
     if (-not (Test-Path -LiteralPath $captureAssertFunction)) { throw 'Scope fixture could not find the shared capture assertion.' }
     Remove-Item -LiteralPath $captureAssertFunction -ErrorAction Stop
     try {
