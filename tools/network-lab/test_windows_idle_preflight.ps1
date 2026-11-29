@@ -1916,7 +1916,15 @@ exit ([int]$operatorExitCode)
     $failure = $_
     $failureType = 'other'
     $failureLine = 'unknown'
+    $failureSource = 'other'
+    $failureCommand = 'other'
     try {
+        $candidateSource = [IO.Path]::GetFileName([string]$failure.InvocationInfo.ScriptName)
+        if ($candidateSource -match '^(?:test_windows_idle_preflight|windows_[a-z0-9_-]+)\.ps1$') { $failureSource = $candidateSource }
+        if ($failure.Exception -is [System.Management.Automation.CommandNotFoundException]) {
+            $candidateCommand = [string]$failure.Exception.CommandName
+            if ($candidateCommand -match '^[A-Za-z][A-Za-z0-9-]{0,63}$') { $failureCommand = $candidateCommand }
+        }
         $candidateType = [string]$failure.Exception.GetType().Name
         if ($candidateType -match '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = $candidateType }
         $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
@@ -1927,7 +1935,7 @@ exit ([int]$operatorExitCode)
             if ($frames.Count -gt 0) { $failureLine = $frames[$frames.Count - 1].Groups[1].Value }
         }
     } catch {}
-    Write-Output ('idle-preflight-fixture: failure type=' + $failureType + ' line=' + $failureLine)
+    Write-Output ('idle-preflight-fixture: failure type=' + $failureType + ' source=' + $failureSource + ' command=' + $failureCommand + ' line=' + $failureLine)
     throw
 } finally {
     try {
