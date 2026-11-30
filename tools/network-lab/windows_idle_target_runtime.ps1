@@ -514,7 +514,10 @@ function Install-CvrIdleService {
     $helper = Get-CvrServiceInstallHelper -Version $Version
     $helperOutput = & $helper.path --install-service --install-core $CoreEntry.backup --sha256 $CoreEntry.sha256 2>&1
     $helperExit = $LASTEXITCODE
-    if ($helperExit -ne 0) { throw "Pinned CVR $Version idle-service helper exited $helperExit." }
+    if ($helperExit -ne 0) {
+        Write-Host ("Pinned CVR {0} idle-service helper exit code {1}." -f $Version, $helperExit)
+        throw "Pinned CVR $Version idle-service helper exited $helperExit."
+    }
 
     $serviceCore = Join-Path $serviceData 'cores\verge-mihomo.exe'
     if (-not (Test-Path -LiteralPath $serviceCore -PathType Leaf) -or
