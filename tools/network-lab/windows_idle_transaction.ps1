@@ -41,10 +41,16 @@ function Invoke-CvrIdleCallback {
         $callbackFrames = [Collections.Generic.List[string]]::new()
         # Diagnostics must never replace the original callback error.
         $stackPattern = '^\s*at (?<function><ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127}), .*?[\\/](?<file>(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1): line (?<line>[1-9]\d*)(?: char \d+)?$'
+        $callbackStackTrace = [string]$failure.ScriptStackTrace
+        $nestedRecord = $callbackException.PSObject.Properties['ErrorRecord']
+        if ($nestedRecord -and $nestedRecord.Value -is [System.Management.Automation.ErrorRecord]) {
+            $callbackStackTrace = [string]$nestedRecord.Value.ScriptStackTrace + [Environment]::NewLine + $callbackStackTrace
+        }
         try {
-            foreach ($frame in ([string]$failure.ScriptStackTrace -split '\r?\n')) {
+            foreach ($frame in ($callbackStackTrace -split '\r?\n')) {
                 if ($frame -match $stackPattern) {
-                    $callbackFrames.Add(('{0}@{1}:{2}' -f $Matches.function, $Matches.file, $Matches.line))
+                    $frameText = '{0}@{1}:{2}' -f $Matches.function, $Matches.file, $Matches.line
+                    if (-not $callbackFrames.Contains($frameText)) { $callbackFrames.Add($frameText) }
                     if ($callbackFrames.Count -ge 12) { break }
                 }
             }
