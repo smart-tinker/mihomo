@@ -817,9 +817,15 @@ class NativeWindowsAcceptanceContract(unittest.TestCase):
         self.assertLess(action, candidate)
         self.assertLess(candidate, restore)
         action_script = operator[action:candidate]
+        candidate_core_install = "$null = Install-CandidateCore -InstallDirectory $install2510 -Phase '2.5.10 overlay'"
+        candidate_pair = "Get-CvrCorePairPreimage -InstallDirectory $install2510"
         service_install = "Install-CvrIdleService -Version '2.5.10'"
         traffic_invoke = "Invoke-CvrIdleCallback -Callback $candidateTrafficScript"
+        self.assertIn(candidate_core_install, action_script)
+        self.assertIn(candidate_pair, action_script)
         self.assertIn(service_install, action_script, "candidate service must be installed from the pinned package before traffic")
+        self.assertLess(action_script.index(candidate_core_install), action_script.index(candidate_pair))
+        self.assertLess(action_script.index(candidate_pair), action_script.index(service_install))
         self.assertLess(action_script.index(service_install), action_script.index(traffic_invoke))
         self.assertLess(restore, verify)
         self.assertLess(verify, invoke)
