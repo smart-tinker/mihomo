@@ -1319,6 +1319,8 @@ exit ([int]$operatorExitCode)
         )) {
             . (Join-Path $StagedNetworkLabRoot $name)
         }
+        $Transaction.CallbackFunctions = Get-CvrIdleCallbackFunctionContext
+        if (-not $Transaction.CallbackFunctions.Contains('Assert-CvrIdleTargetCapture')) { throw 'Stage callback context omitted capture assertion.' }
         return Invoke-CvrIdlePreflightTargetTransaction @Transaction
     }
     # Prevent script-scope helpers from masking closure scope loss in the staged operator.
