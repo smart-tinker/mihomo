@@ -1577,7 +1577,7 @@ exit ([int]$operatorExitCode)
         $verifyFailure.restoreErrorType -ceq 'RuntimeException' -and
         $verifyFailure.restoreFailurePhase -ceq 'verify' -and
         $null -eq $verifyFailure.restoreFailureSummary -and
-        $verifyFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$'
+        $verifyFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         @($verifyFailure.restoreFailureFrames).Count -gt 0 -and
         @($verifyFailure.restoreFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0
     ) 'A failed final-state verification was not reported as a verify-phase RESTORE_FAILED.'
