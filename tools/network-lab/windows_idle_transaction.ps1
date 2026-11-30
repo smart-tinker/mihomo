@@ -736,6 +736,7 @@ function Save-CvrIdlePreflightCapture {
     $serviceCore = $Capture.corePair.service
     $receipt = [ordered]@{
         targetIdentity = [string]$Capture.targetIdentity
+        installDirectory = [string]$Capture.rollbackState.installDirectory
         packageStageBinding = [ordered]@{
             stageRoot = [string]$packageStageBinding.StageRoot
             sourceManifestSha256 = [string]$packageStageBinding.SourceManifestSha256
@@ -896,6 +897,7 @@ function Save-CvrIdlePreflightPlan {
     }
     $expectedReceipt = [ordered]@{
         targetIdentity = [string]$Capture.targetIdentity
+        installDirectory = [string]$Capture.rollbackState.installDirectory
         packageStageBinding = [ordered]@{
             stageRoot = [string]$packageStageBinding.StageRoot
             sourceManifestSha256 = [string]$packageStageBinding.SourceManifestSha256
@@ -1446,7 +1448,7 @@ function Get-CvrIdleHandoffProjection {
     param([Parameter(Mandatory = $true)][object]$Document)
     $projection = [ordered]@{}
     foreach ($name in @(
-        'targetIdentity','packageStageBinding','capturedAtUtc','coreShouldBeRunning',
+        'targetIdentity','installDirectory','packageStageBinding','capturedAtUtc','coreShouldBeRunning',
         'expectedPins','pinnedFiles','rollbackState','idleObservation','corePair'
     )) {
         $property = $Document.PSObject.Properties[$name]
