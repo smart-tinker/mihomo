@@ -1478,7 +1478,11 @@ function Invoke-CvrIdlePreflightTargetTransaction {
     $openFiles = [Collections.Generic.List[IO.FileStream]]::new()
     $handoffState = [PSCustomObject]@{
         ActionErrorType = $null
+        ActionPhase = 'action'
+        ActionFailurePhase = $null
         RestoreErrorType = $null
+        RestoreFailurePhase = $null
+        RestoreFailureSummary = $null
         VerifyErrorType = $null
         ActionResult = $null
     }
@@ -1579,12 +1583,14 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                     ExpectedPins = $contextPins
                 }
                 $handoffState.ActionResult = Invoke-CvrIdleCallback -Callback $ActionScript -FunctionContext $CallbackFunctions -Arguments @($context)
+                $handoffState.ActionPhase = 'candidate-check'
                 $candidateAccepted = Invoke-CvrIdleCallback -Callback $CandidateCheckScript -FunctionContext $CallbackFunctions -Arguments @($context, $handoffState.ActionResult)
                 if ($candidateAccepted -isnot [bool] -or -not $candidateAccepted) {
                     throw 'Candidate acceptance check did not pass.'
                 }
                 return $handoffState.ActionResult
             } catch {
+                $handoffState.ActionFailurePhase = $handoffState.ActionPhase
                 $handoffState.ActionErrorType = $_.Exception.GetBaseException().GetType().Name
                 throw 'candidate-action'
             }
@@ -1603,7 +1609,12 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                 $restoreResult = Invoke-CvrIdleCallback -Callback $RestoreScript -FunctionContext $CallbackFunctions -Arguments @($context, $handoffState.ActionResult)
                 return $restoreResult
             } catch {
-                $handoffState.RestoreErrorType = $_.Exception.GetBaseException().GetType().Name
+                $exception = $_.Exception.GetBaseException()
+                $handoffState.RestoreErrorType = $exception.GetType().Name
+                $handoffState.RestoreFailurePhase = 'restore'
+                if ([string]$exception.Message -cmatch '^RestoreVerificationFailure:(?<summary>(?:[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*Exception)(?:,(?:[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*Exception))*)$') {
+                    $handoffState.RestoreFailureSummary = $Matches['summary']
+                }
                 throw 'restore-callback'
             }
         }.GetNewClosure()
@@ -1627,6 +1638,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                 return [bool]$true
             } catch {
                 $handoffState.VerifyErrorType = $_.Exception.GetBaseException().GetType().Name
+                $handoffState.RestoreFailurePhase = 'verify'
                 throw 'restore-verification'
             }
         }.GetNewClosure()
@@ -1641,7 +1653,10 @@ function Invoke-CvrIdlePreflightTargetTransaction {
         return [PSCustomObject]@{
             status = if ($transaction.RestoreFailure) { 'RESTORE_FAILED' } elseif ($transaction.ActionFailure) { 'ACTION_FAILED_RESTORED' } else { 'PASS' }
             actionErrorType = $handoffState.ActionErrorType
+            actionFailurePhase = if ($transaction.ActionFailure) { $handoffState.ActionFailurePhase } else { $null }
             restoreErrorType = if ($transaction.RestoreFailure) { if ($handoffState.RestoreErrorType) { $handoffState.RestoreErrorType } else { $handoffState.VerifyErrorType } } else { $null }
+            restoreFailurePhase = if ($transaction.RestoreFailure) { $handoffState.RestoreFailurePhase } else { $null }
+            restoreFailureSummary = if ($transaction.RestoreFailure) { $handoffState.RestoreFailureSummary } else { $null }
         }
     } finally {
         if ($binding) {

@@ -667,11 +667,14 @@ try {
 }
 $transactionFailure = $null
 $idleRestoreFailure = $null
-if ($targetTransactionResult.status -ceq 'PASS' -and $targetTransactionResult.candidateTrafficVerification.status -cne 'PASS') {
-    $transactionFailure = 'MissingCandidateTrafficVerification'
-} else {
+if ($targetTransactionResult.candidateTrafficVerification.status -ceq 'PASS') {
     Write-Host 'Candidate traffic receipt passed identity and probe checks before verified rollback.'
+} elseif ($targetTransactionResult.status -ceq 'PASS') {
+    $transactionFailure = 'MissingCandidateTrafficVerification'
 }
+if ($targetTransactionResult.actionFailurePhase) { Write-Host "Candidate failure phase: $($targetTransactionResult.actionFailurePhase)" }
+if ($targetTransactionResult.restoreFailurePhase) { Write-Host "Idle restore failure phase: $($targetTransactionResult.restoreFailurePhase)" }
+if ($targetTransactionResult.restoreFailureSummary) { Write-Host "Idle restore summary: $($targetTransactionResult.restoreFailureSummary)" }
 if ($targetTransactionResult.actionErrorType) {
     $transactionFailure = [string]$targetTransactionResult.actionErrorType
 }

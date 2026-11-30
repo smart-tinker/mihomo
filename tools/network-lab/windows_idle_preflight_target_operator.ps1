@@ -393,7 +393,10 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
     return [PSCustomObject]@{
         status = [string]$targetTransactionResult.status
         actionErrorType = $targetTransactionResult.actionErrorType
+        actionFailurePhase = $targetTransactionResult.actionFailurePhase
         restoreErrorType = $targetTransactionResult.restoreErrorType
+        restoreFailurePhase = $targetTransactionResult.restoreFailurePhase
+        restoreFailureSummary = $targetTransactionResult.restoreFailureSummary
         candidateTrafficVerification = $trafficSummary.value
     }
     } finally {

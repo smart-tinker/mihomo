@@ -1426,6 +1426,7 @@ exit ([int]$operatorExitCode)
         $candidateRejected.status -ceq 'ACTION_FAILED_RESTORED' -and
         $candidateRejected.actionErrorType -ceq 'RuntimeException' -and
         $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
+        $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
         $candidateRejected.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 2 -and
         -not $script:syntheticCandidateRunning
@@ -1460,6 +1461,7 @@ exit ([int]$operatorExitCode)
     Assert-PreflightTest (
         $actionFailure.status -ceq 'ACTION_FAILED_RESTORED' -and
         $actionFailure.actionErrorType -ceq 'RuntimeException' -and
+        $actionFailure.actionFailurePhase -ceq 'action' -and
         $actionFailure.actionFailurePhase -ceq 'action' -and
         $actionFailure.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 3 -and
@@ -1535,6 +1537,8 @@ exit ([int]$operatorExitCode)
         $restoreFailure.status -ceq 'RESTORE_FAILED' -and
         $null -eq $restoreFailure.actionErrorType -and
         $restoreFailure.restoreErrorType -ceq 'RuntimeException' -and
+        $restoreFailure.restoreFailurePhase -ceq 'restore' -and
+        $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $script:preflightHandoffActionCalls -eq 5 -and
         $script:preflightHandoffCandidateChecks -eq 2 -and
@@ -1549,6 +1553,23 @@ exit ([int]$operatorExitCode)
     $null = & $restoreAction $cleanupContext $null
     Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
     Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'restore-failure fixture cleanup'
+
+    $verifyFailureArguments = @{}
+    foreach ($key in $transactionArguments.Keys) { $verifyFailureArguments[$key] = $transactionArguments[$key] }
+    $verifyFailureArguments.VerifyScript = {
+        param($context, $restored, $actionResult)
+        throw 'synthetic final-state verification failure'
+    }
+    $verifyFailure = Invoke-CvrIdlePreflightTargetTransaction @verifyFailureArguments
+    Assert-PreflightTest (
+        $verifyFailure.status -ceq 'RESTORE_FAILED' -and
+        $null -eq $verifyFailure.actionErrorType -and
+        $verifyFailure.restoreErrorType -ceq 'RuntimeException' -and
+        $verifyFailure.restoreFailurePhase -ceq 'verify' -and
+        $null -eq $verifyFailure.restoreFailureSummary
+    ) 'A failed final-state verification was not reported as a verify-phase RESTORE_FAILED.'
+    Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
+    Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'verify-failure restore'
 
     function Assert-HandoffRefusalUnchanged([string]$Reason) {
 
