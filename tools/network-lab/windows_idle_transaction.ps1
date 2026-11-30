@@ -41,17 +41,33 @@ function Invoke-CvrIdleCallback {
         $callbackFrames = [Collections.Generic.List[string]]::new()
         # Diagnostics must never replace the original callback error.
         $stackPattern = '^\s*at (?<function><ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127}), .*?[\\/](?<file>(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1): line (?<line>[1-9]\d*)(?: char \d+)?$'
-        $callbackStackTrace = [string]$failure.ScriptStackTrace
-        $nestedRecord = $callbackException.PSObject.Properties['ErrorRecord']
-        if ($nestedRecord -and $nestedRecord.Value -is [System.Management.Automation.ErrorRecord]) {
-            $callbackStackTrace = [string]$nestedRecord.Value.ScriptStackTrace + [Environment]::NewLine + $callbackStackTrace
+        $callbackErrorRecords = [Collections.Generic.List[System.Management.Automation.ErrorRecord]]::new()
+        $callbackErrorRecords.Add($failure)
+        for ($exception = $failure.Exception; $null -ne $exception; $exception = $exception.InnerException) {
+            $recordProperty = $exception.PSObject.Properties['ErrorRecord']
+            if ($recordProperty -and $recordProperty.Value -is [System.Management.Automation.ErrorRecord]) {
+                $callbackErrorRecords.Add($recordProperty.Value)
+            }
         }
         try {
+            foreach ($errorRecord in $callbackErrorRecords) {
+                $invocationInfo = $errorRecord.InvocationInfo
+                $frameFunction = [string]$invocationInfo.MyCommand.Name
+                $frameFile = [IO.Path]::GetFileName([string]$invocationInfo.ScriptName)
+                $frameLine = [int]$invocationInfo.ScriptLineNumber
+                if ($frameLine -gt 0 -and
+                    $frameFunction -match '^[A-Za-z][A-Za-z0-9_.-]{0,127}$' -and
+                    $frameFile -match '^(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1$') {
+                    $frameText = '{0}@{1}:{2}' -f $frameFunction, $frameFile, $frameLine
+                    if (-not $callbackFrames.Contains($frameText)) { $callbackFrames.Add($frameText) }
+                }
+            }
+            $callbackStackTrace = @($callbackErrorRecords | ForEach-Object { [string]$_.ScriptStackTrace }) -join [Environment]::NewLine
             foreach ($frame in ($callbackStackTrace -split '\r?\n')) {
+                if ($callbackFrames.Count -ge 12) { break }
                 if ($frame -match $stackPattern) {
                     $frameText = '{0}@{1}:{2}' -f $Matches.function, $Matches.file, $Matches.line
                     if (-not $callbackFrames.Contains($frameText)) { $callbackFrames.Add($frameText) }
-                    if ($callbackFrames.Count -ge 12) { break }
                 }
             }
         } catch { $callbackFrames.Clear() }
