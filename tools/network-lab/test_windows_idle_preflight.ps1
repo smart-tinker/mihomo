@@ -9,6 +9,10 @@ function Assert-PreflightTest([bool]$Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
 }
 
+function Invoke-CvrIdleTestCallbackFailure {
+    throw 'synthetic acceptance failure after changes'
+}
+
 $diagnosticChild = [PSCustomObject]@{
     ExitCode = 2
     StdOut = '{"status":"INCOMPLETE","reason":"fresh-observation","result":"UNKNOWN","exitCode":2,"timedOut":false,"childStopped":true,"childExitCode":0,"failureStage":"post-preflight-observation","failureType":"RuntimeException","failureCause":"rule-count","failureLine":123,"path":"SYNTHETIC_PRIVATE_PATH","failureMessage":"SYNTHETIC_PRIVATE_ERROR"}'
@@ -1460,7 +1464,7 @@ exit ([int]$operatorExitCode)
         foreach ($entry in @($context.Capture.rollbackState.legacyState.registry)) {
             if ($entry.present) { Set-CvrLegacyRunValue -Hive ([string]$entry.hive) -Name ([string]$entry.name) -Kind ([string]$entry.kind) -Data 'STCVRC-synthetic-failure' }
         }
-        throw 'synthetic acceptance failure after changes'
+        Invoke-CvrIdleTestCallbackFailure
     }
     $actionFailure = Invoke-CvrIdlePreflightTargetTransaction @failedActionArguments
     Assert-PreflightTest (
@@ -1470,6 +1474,7 @@ exit ([int]$operatorExitCode)
         $actionFailure.actionFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         @($actionFailure.actionFailureFrames).Count -gt 0 -and
         @($actionFailure.actionFailureFrames | Where-Object { $_ -match '@test_windows_idle_preflight\.ps1:' }).Count -gt 0 -and
+        @($actionFailure.actionFailureFrames | Where-Object { $_ -match '^Invoke-CvrIdleTestCallbackFailure@test_windows_idle_preflight\.ps1:' }).Count -gt 0 -and
         @($actionFailure.actionFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0 -and
         $actionFailure.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 3 -and
