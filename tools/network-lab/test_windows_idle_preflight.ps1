@@ -1468,6 +1468,8 @@ exit ([int]$operatorExitCode)
         $actionFailure.actionErrorType -ceq 'RuntimeException' -and
         $actionFailure.actionFailurePhase -ceq 'action' -and
         $actionFailure.actionFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
+        @($actionFailure.actionFailureFrames).Count -gt 0 -and
+        @($actionFailure.actionFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0 -and
         $actionFailure.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 3 -and
         -not $script:syntheticCandidateRunning
@@ -1547,6 +1549,8 @@ exit ([int]$operatorExitCode)
         $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $script:preflightHandoffActionCalls -eq 5 -and
         $restoreFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
+        @($restoreFailure.restoreFailureFrames).Count -gt 0 -and
+        @($restoreFailure.restoreFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0 -and
         $script:preflightHandoffCandidateChecks -eq 2 -and
         $script:preflightHandoffRestoreCalls -eq 5 -and
         -not $script:syntheticCandidateRunning -and
@@ -1574,6 +1578,8 @@ exit ([int]$operatorExitCode)
         $verifyFailure.restoreFailurePhase -ceq 'verify' -and
         $null -eq $verifyFailure.restoreFailureSummary -and
         $verifyFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$'
+        @($verifyFailure.restoreFailureFrames).Count -gt 0 -and
+        @($verifyFailure.restoreFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0
     ) 'A failed final-state verification was not reported as a verify-phase RESTORE_FAILED.'
     Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
     Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'verify-failure restore'
