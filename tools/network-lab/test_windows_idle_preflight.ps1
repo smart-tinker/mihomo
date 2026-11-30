@@ -1054,9 +1054,12 @@ exit ([int]$operatorExitCode)
         SourceManifestSha256 = $manifestSha256
         ExpectedPins = $expectedPins
     }
+    $expectedOperatorInstallDirectory = [string]$operatorCaptureReceipt.rollbackState.installDirectory
     Assert-PreflightTest (
-        ([string]$packagedRestoreContext.Capture.installDirectory) -ceq ([string]$operatorCaptureReceipt.installDirectory)
-    ) 'Capture conversion did not preserve the install directory.'
+        -not [string]::IsNullOrWhiteSpace($expectedOperatorInstallDirectory) -and
+        [string]$operatorCaptureReceipt.installDirectory -ieq $expectedOperatorInstallDirectory -and
+        [string]$packagedRestoreContext.Capture.installDirectory -ieq $expectedOperatorInstallDirectory
+    ) 'Capture receipt and conversion did not preserve the verified install directory.'
     $packagedRestoreValid = Assert-CvrIdlePackagedRestoreState -Context $packagedRestoreContext -Restored $packagedRestoreContext.Capture.idleObservation
     Assert-PreflightTest ($packagedRestoreValid -is [bool] -and $packagedRestoreValid) 'Packaged restore verification required a successful Action result.'
 
@@ -1076,8 +1079,9 @@ exit ([int]$operatorExitCode)
     $operatorPlanRecord = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($operatorPlanPath, [Text.UTF8Encoding]::new($false, $true))) -ErrorAction Stop
     Assert-PreflightTest (
         (Get-FileHash -LiteralPath $operatorPlanPath -Algorithm SHA256).Hash.ToLowerInvariant() -ceq [string]$validOperatorResult.planSha256 -and
-        [string]$operatorPlanRecord.packageStageBinding.sourceManifestSha256 -ceq $manifestSha256
-    ) 'The public Plan record did not match its reported digest and trusted stage pin.'
+        [string]$operatorPlanRecord.packageStageBinding.sourceManifestSha256 -ceq $manifestSha256 -and
+        [string]$operatorPlanRecord.installDirectory -ieq $expectedOperatorInstallDirectory
+    ) 'The public Plan record did not match its digest, trusted stage pin, and verified install directory.'
     $operatorPreflightInvocation = [PSCustomObject]@{
         ExitCode = [int]$validOperatorResult.exitCode
         StdOut = [string]$validOperator.StdOut
