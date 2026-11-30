@@ -544,45 +544,68 @@ $nativeCallbackContext = [PSCustomObject]@{
     ServiceData = [IO.Path]::GetFullPath([string]$script:serviceData)
     CandidateGuiSha256 = ([string]$env:CVR_2510_GUI_SHA256).ToLowerInvariant()
     CandidateServiceExeSha256 = ([string]$env:CVR_2510_SERVICE_SHA256).ToLowerInvariant()
+    CandidateTrafficStage = 'not-started'
+    CandidateTrafficErrorType = ''
+    CandidateTrafficErrorHResult = ''
+    CandidateTrafficNativeFailureDelta = -1
 }
 $candidateTrafficScript = {
     param($request)
-    if ($request.challenge -notmatch '^[0-9a-f]{32}$') { throw 'Candidate traffic challenge is invalid.' }
-    $expectedInstall = [IO.Path]::GetFullPath([string]$nativeCallbackContext.InstallDirectory)
-    $expectedProgramFilesCore = [IO.Path]::GetFullPath((Join-Path $expectedInstall 'verge-mihomo.exe'))
-    $expectedServiceCore = [IO.Path]::GetFullPath((Join-Path $nativeCallbackContext.ServiceData 'cores\verge-mihomo.exe'))
-    $expectedServiceExe = [IO.Path]::GetFullPath((Join-Path $nativeCallbackContext.ServiceData 'bin\clash-verge-service.exe'))
-    if ([IO.Path]::GetFullPath([string]$request.installDirectory) -ine $expectedInstall -or
-        [IO.Path]::GetFullPath([string]$request.programFilesCorePath) -ine $expectedProgramFilesCore -or
-        [IO.Path]::GetFullPath([string]$request.serviceCorePath) -ine $expectedServiceCore -or
-        [string]$request.candidateGuiSha256 -cne [string]$nativeCallbackContext.CandidateGuiSha256 -or
-        [string]$request.candidateServiceExeSha256 -cne [string]$nativeCallbackContext.CandidateServiceExeSha256) {
-        throw 'Candidate traffic request differs from the pinned native install.'
-    }
-    foreach ($path in @($expectedProgramFilesCore,$expectedServiceCore)) {
-        if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$request.candidateCoreSha256) {
-            throw 'Candidate traffic request core bytes differ from the pinned native install.'
-        }
-    }
-    if (-not (Test-Path -LiteralPath $expectedServiceExe -PathType Leaf) -or
-        (Get-FileHash -LiteralPath $expectedServiceExe -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$request.candidateServiceExeSha256) {
-        throw 'Candidate traffic request service executable differs from its pin.'
-    }
-    $receiptPath = Join-Path $env:RUNNER_TEMP ('stcvrc-candidate-traffic-' + [string]$request.challenge + '.json')
-    if (Test-Path -LiteralPath $receiptPath) { throw 'Refusing a preexisting candidate traffic receipt.' }
-    $stream = [IO.File]::Open($receiptPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
-    $stream.Dispose()
-    $null = Set-CvrIdleCaptureAcl -Path $receiptPath
     try {
-        $failureCount = $nativeCallbackContext.NativeFailures.Count
-        Invoke-NativePhase -Phase exercise -InstallDirectory $request.installDirectory -ExpectedProgramFilesCoreSha $request.candidateCoreSha256 -ExpectedServiceCoreSha $request.candidateCoreSha256 -TrafficChallenge $request.challenge -TrafficReceiptPath $receiptPath -TrafficRequiredProbes $request.requiredProbes -NativeFailures $nativeCallbackContext.NativeFailures -NativeIntervals $nativeCallbackContext.NativeIntervals -PhaseBoundaries $nativeCallbackContext.PhaseBoundaries
-        if ($nativeCallbackContext.NativeFailures.Count -gt $failureCount) { throw 'Candidate native traffic acceptance failed.' }
-        if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Candidate native traffic receipt was not produced.' }
-        return ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($receiptPath, [Text.UTF8Encoding]::new($false, $true))) -ErrorAction Stop
-    } finally {
-        if (Test-Path -LiteralPath $receiptPath) { Remove-Item -LiteralPath $receiptPath -Force -ErrorAction Stop }
-        if (Test-Path -LiteralPath $receiptPath) { throw 'Candidate native traffic receipt cleanup failed.' }
+        $nativeCallbackContext.CandidateTrafficStage = 'challenge'
+        if ($request.challenge -notmatch '^[0-9a-f]{32}$') { throw 'Candidate traffic challenge is invalid.' }
+        $nativeCallbackContext.CandidateTrafficStage = 'request-pins'
+        $expectedInstall = [IO.Path]::GetFullPath([string]$nativeCallbackContext.InstallDirectory)
+        $expectedProgramFilesCore = [IO.Path]::GetFullPath((Join-Path $expectedInstall 'verge-mihomo.exe'))
+        $expectedServiceCore = [IO.Path]::GetFullPath((Join-Path $nativeCallbackContext.ServiceData 'cores\verge-mihomo.exe'))
+        $expectedServiceExe = [IO.Path]::GetFullPath((Join-Path $nativeCallbackContext.ServiceData 'bin\clash-verge-service.exe'))
+        if ([IO.Path]::GetFullPath([string]$request.installDirectory) -ine $expectedInstall -or
+            [IO.Path]::GetFullPath([string]$request.programFilesCorePath) -ine $expectedProgramFilesCore -or
+            [IO.Path]::GetFullPath([string]$request.serviceCorePath) -ine $expectedServiceCore -or
+            [string]$request.candidateGuiSha256 -cne [string]$nativeCallbackContext.CandidateGuiSha256 -or
+            [string]$request.candidateServiceExeSha256 -cne [string]$nativeCallbackContext.CandidateServiceExeSha256) {
+            throw 'Candidate traffic request differs from the pinned native install.'
+        }
+        $nativeCallbackContext.CandidateTrafficStage = 'core-hashes'
+        foreach ($path in @($expectedProgramFilesCore,$expectedServiceCore)) {
+            if (-not (Test-Path -LiteralPath $path -PathType Leaf) -or
+                (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$request.candidateCoreSha256) {
+                throw 'Candidate traffic request core bytes differ from the pinned native install.'
+            }
+        }
+        $nativeCallbackContext.CandidateTrafficStage = 'service-executable'
+        if (-not (Test-Path -LiteralPath $expectedServiceExe -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $expectedServiceExe -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$request.candidateServiceExeSha256) {
+            throw 'Candidate traffic request service executable differs from its pin.'
+        }
+        $nativeCallbackContext.CandidateTrafficStage = 'receipt-create'
+        $receiptPath = Join-Path $env:RUNNER_TEMP ('stcvrc-candidate-traffic-' + [string]$request.challenge + '.json')
+        if (Test-Path -LiteralPath $receiptPath) { throw 'Refusing a preexisting candidate traffic receipt.' }
+        $stream = [IO.File]::Open($receiptPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write, [IO.FileShare]::None)
+        $stream.Dispose()
+        $null = Set-CvrIdleCaptureAcl -Path $receiptPath
+        try {
+            $nativeCallbackContext.CandidateTrafficStage = 'native-exercise'
+            $failureCount = $nativeCallbackContext.NativeFailures.Count
+            Invoke-NativePhase -Phase exercise -InstallDirectory $request.installDirectory -ExpectedProgramFilesCoreSha $request.candidateCoreSha256 -ExpectedServiceCoreSha $request.candidateCoreSha256 -TrafficChallenge $request.challenge -TrafficReceiptPath $receiptPath -TrafficRequiredProbes $request.requiredProbes -NativeFailures $nativeCallbackContext.NativeFailures -NativeIntervals $nativeCallbackContext.NativeIntervals -PhaseBoundaries $nativeCallbackContext.PhaseBoundaries
+            $nativeCallbackContext.CandidateTrafficNativeFailureDelta = [int]($nativeCallbackContext.NativeFailures.Count - $failureCount)
+            $nativeCallbackContext.CandidateTrafficStage = 'native-failure-check'
+            if ($nativeCallbackContext.CandidateTrafficNativeFailureDelta -gt 0) { throw 'Candidate native traffic acceptance failed.' }
+            $nativeCallbackContext.CandidateTrafficStage = 'receipt-verify'
+            if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Candidate native traffic receipt was not produced.' }
+            $nativeCallbackContext.CandidateTrafficStage = 'receipt-parse'
+            $verification = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($receiptPath, [Text.UTF8Encoding]::new($false, $true))) -ErrorAction Stop
+            $nativeCallbackContext.CandidateTrafficStage = 'complete'
+            return $verification
+        } finally {
+            if (Test-Path -LiteralPath $receiptPath) { Remove-Item -LiteralPath $receiptPath -Force -ErrorAction Stop }
+            if (Test-Path -LiteralPath $receiptPath) { throw 'Candidate native traffic receipt cleanup failed.' }
+        }
+    } catch {
+        $callbackError = $_.Exception.GetBaseException()
+        $nativeCallbackContext.CandidateTrafficErrorType = $callbackError.GetType().Name
+        $nativeCallbackContext.CandidateTrafficErrorHResult = ([int]$callbackError.HResult).ToString('X8')
+        throw
     }
 }.GetNewClosure()
 
@@ -667,6 +690,9 @@ try {
 }
 $transactionFailure = $null
 $idleRestoreFailure = $null
+if ($nativeCallbackContext.CandidateTrafficStage -cne 'complete') {
+    Write-Host ("Candidate traffic callback diagnostic stage={0} type={1} hresult=0x{2} nativeFailureDelta={3}" -f [string]$nativeCallbackContext.CandidateTrafficStage, [string]$nativeCallbackContext.CandidateTrafficErrorType, [string]$nativeCallbackContext.CandidateTrafficErrorHResult, [int]$nativeCallbackContext.CandidateTrafficNativeFailureDelta) -ForegroundColor Red
+}
 if ($targetTransactionResult.candidateTrafficVerification.status -ceq 'PASS') {
     Write-Host 'Candidate traffic receipt passed identity and probe checks before verified rollback.'
 } elseif ($targetTransactionResult.status -ceq 'PASS') {

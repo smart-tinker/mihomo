@@ -108,6 +108,8 @@ function Invoke-CvrIdleStoppedMutation {
     )
     if ($null -eq $CallbackFunctions) { $CallbackFunctions = Get-CvrIdleCallbackFunctionContext }
     try { $null = Invoke-CvrIdleCallback -Callback $StopScript -FunctionContext $CallbackFunctions } catch {
+        $stopError = $_.Exception.GetBaseException()
+        Write-Host ("Idle stopped mutation proof failed type={0} hresult=0x{1}" -f $stopError.GetType().Name,([int]$stopError.HResult).ToString('X8')) -ForegroundColor Red
         throw [System.InvalidOperationException]::new('Rollback stopped-state proof failed.')
     }
     Invoke-CvrIdleCallback -Callback $MutationScript -FunctionContext $CallbackFunctions
