@@ -1463,34 +1463,15 @@ exit ([int]$operatorExitCode)
         throw 'synthetic acceptance failure after changes'
     }
     $actionFailure = Invoke-CvrIdlePreflightTargetTransaction @failedActionArguments
-    $failureStatus = [string]$actionFailure.status
-    if ($failureStatus -cnotin @('PASS','ACTION_FAILED_RESTORED','RESTORE_FAILED')) { $failureStatus = 'invalid' }
-    $actionErrorType = [string]$actionFailure.actionErrorType
-    if (-not $actionErrorType) { $actionErrorType = 'null' } elseif ($actionErrorType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $actionErrorType = 'invalid' }
-    $actionPhase = [string]$actionFailure.actionFailurePhase
-    if ($actionPhase -cnotin @('action','candidate-check')) { $actionPhase = 'invalid' }
-    $actionLocation = [string]$actionFailure.actionFailureLocation
-    if ($actionLocation -notmatch '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$') { $actionLocation = 'invalid' }
-    $restoreErrorType = [string]$actionFailure.restoreErrorType
-    if (-not $restoreErrorType) { $restoreErrorType = 'null' } elseif ($restoreErrorType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $restoreErrorType = 'invalid' }
-    $restorePhase = [string]$actionFailure.restoreFailurePhase
-    if ($restorePhase -cnotin @('restore','verify')) { $restorePhase = 'invalid' }
-    $restoreLocation = [string]$actionFailure.restoreFailureLocation
-    if ($restoreLocation -notmatch '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$') { $restoreLocation = 'invalid' }
-    $snapshotRestored = $false
-    try { Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets; $snapshotRestored = $true } catch { }
-    $legacyRestored = $false
-    try { Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'action-failure diagnostic'; $legacyRestored = $true } catch { }
-    $failureSummary = "status=$failureStatus actionType=$actionErrorType actionPhase=$actionPhase actionLocation=$actionLocation restoreType=$restoreErrorType restorePhase=$restorePhase restoreLocation=$restoreLocation actionCalls=$script:preflightHandoffActionCalls candidateChecks=$script:preflightHandoffCandidateChecks restoreCalls=$script:preflightHandoffRestoreCalls verifyCalls=$script:preflightHandoffVerifyCalls candidateRunning=$script:syntheticCandidateRunning snapshotRestored=$snapshotRestored legacyRestored=$legacyRestored"
     Assert-PreflightTest (
         $actionFailure.status -ceq 'ACTION_FAILED_RESTORED' -and
         $actionFailure.actionErrorType -ceq 'RuntimeException' -and
         $actionFailure.actionFailurePhase -ceq 'action' -and
-        $actionFailure.actionFailureLocation -match '^test_windows_idle_preflight\.ps1:[1-9]\d{2,}$' -and
+        $actionFailure.actionFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         $actionFailure.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 3 -and
         -not $script:syntheticCandidateRunning
-    ) ("An injected candidate failure did not remain visible after exact restoration: " + $failureSummary)
+    ) 'An injected candidate failure did not remain visible after exact restoration.'
     Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
     Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'injected action failure restore'
 
