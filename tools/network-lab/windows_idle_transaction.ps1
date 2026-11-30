@@ -1394,6 +1394,7 @@ function ConvertTo-CvrIdleTransactionCapture {
         }
     }
     return [PSCustomObject]@{
+        installDirectory = [string]$Receipt.installDirectory
         targetIdentity = [string]$Receipt.targetIdentity
         capturedAtUtc = $capturedAt
         coreShouldBeRunning = [bool]$Receipt.coreShouldBeRunning

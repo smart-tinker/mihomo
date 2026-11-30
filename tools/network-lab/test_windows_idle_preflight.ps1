@@ -1054,6 +1054,9 @@ exit ([int]$operatorExitCode)
         SourceManifestSha256 = $manifestSha256
         ExpectedPins = $expectedPins
     }
+    Assert-PreflightTest (
+        ([string]$packagedRestoreContext.Capture.installDirectory) -ceq ([string]$operatorCaptureReceipt.installDirectory)
+    ) 'Capture conversion did not preserve the install directory.'
     $packagedRestoreValid = Assert-CvrIdlePackagedRestoreState -Context $packagedRestoreContext -Restored $packagedRestoreContext.Capture.idleObservation
     Assert-PreflightTest ($packagedRestoreValid -is [bool] -and $packagedRestoreValid) 'Packaged restore verification required a successful Action result.'
 
