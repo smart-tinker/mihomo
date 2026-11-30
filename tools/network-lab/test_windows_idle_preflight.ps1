@@ -1427,7 +1427,7 @@ exit ([int]$operatorExitCode)
         $candidateRejected.actionErrorType -ceq 'RuntimeException' -and
         $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
         $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
-        $candidateRejected.actionFailureLocation -match '^test_windows_idle_preflight\.ps1:[1-9]\d{2,}$' -and
+        $candidateRejected.actionFailureLocation -match '^windows_idle_preflight_target_operator\.ps1:[1-9]\d*$' -and
         $candidateRejected.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 2 -and
         -not $script:syntheticCandidateRunning
