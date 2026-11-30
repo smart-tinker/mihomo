@@ -816,6 +816,11 @@ class NativeWindowsAcceptanceContract(unittest.TestCase):
         invoke = operator.index("Invoke-CvrIdlePreflightTargetTransaction @targetTransactionArguments", verify)
         self.assertLess(action, candidate)
         self.assertLess(candidate, restore)
+        action_script = operator[action:candidate]
+        service_install = "Install-CvrIdleService -Version '2.5.10'"
+        traffic_invoke = "Invoke-CvrIdleCallback -Callback $candidateTrafficScript"
+        self.assertIn(service_install, action_script, "candidate service must be installed from the pinned package before traffic")
+        self.assertLess(action_script.index(service_install), action_script.index(traffic_invoke))
         self.assertLess(restore, verify)
         self.assertLess(verify, invoke)
 
