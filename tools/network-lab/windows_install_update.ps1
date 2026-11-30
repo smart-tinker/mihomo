@@ -674,8 +674,10 @@ if ($targetTransactionResult.candidateTrafficVerification.status -ceq 'PASS') {
 }
 if ($targetTransactionResult.actionFailurePhase) { Write-Host "Candidate failure phase: $($targetTransactionResult.actionFailurePhase)" }
 if ($targetTransactionResult.actionFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$') { Write-Host "Candidate failure location: $($targetTransactionResult.actionFailureLocation)" }
+if (@($targetTransactionResult.actionFailureFrames).Count -gt 0) { Write-Host ('Candidate failure frames: ' + (@($targetTransactionResult.actionFailureFrames) -join ' | ')) }
 if ($targetTransactionResult.restoreFailurePhase) { Write-Host "Idle restore failure phase: $($targetTransactionResult.restoreFailurePhase)" }
 if ($targetTransactionResult.restoreFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$') { Write-Host "Idle restore failure location: $($targetTransactionResult.restoreFailureLocation)" }
+if (@($targetTransactionResult.restoreFailureFrames).Count -gt 0) { Write-Host ('Idle restore failure frames: ' + (@($targetTransactionResult.restoreFailureFrames) -join ' | ')) }
 if ($targetTransactionResult.restoreFailureSummary) { Write-Host "Idle restore summary: $($targetTransactionResult.restoreFailureSummary)" }
 if ($targetTransactionResult.actionErrorType) {
     $transactionFailure = [string]$targetTransactionResult.actionErrorType
