@@ -40,19 +40,31 @@ function Invoke-CvrIdleCallback {
         $callbackException = $failure.Exception.GetBaseException()
         $callbackFrames = [Collections.Generic.List[string]]::new()
         # Diagnostics must never replace the original callback error.
+        $stackPattern = '^\s*at (?<function><ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127}), .*?[\\/](?<file>(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1): line (?<line>[1-9]\d*)(?: char \d+)?$'
         try {
-            foreach ($frame in @(Get-PSCallStack)) {
-                $frameFunction = [string]$frame.FunctionName
-                $frameFile = [IO.Path]::GetFileName([string]$frame.ScriptName)
-                $frameLine = [int]$frame.ScriptLineNumber
-                if ($frameLine -gt 0 -and
-                    $frameFunction -match '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})$' -and
-                    $frameFile -match '^(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1$') {
-                    $callbackFrames.Add(('{0}@{1}:{2}' -f $frameFunction, $frameFile, $frameLine))
+            foreach ($frame in ([string]$failure.ScriptStackTrace -split '\r?\n')) {
+                if ($frame -match $stackPattern) {
+                    $callbackFrames.Add(('{0}@{1}:{2}' -f $Matches.function, $Matches.file, $Matches.line))
                     if ($callbackFrames.Count -ge 12) { break }
                 }
             }
         } catch { $callbackFrames.Clear() }
+        if ($callbackFrames.Count -lt 12) {
+            try {
+                foreach ($frame in @(Get-PSCallStack)) {
+                    $frameFunction = [string]$frame.FunctionName
+                    $frameFile = [IO.Path]::GetFileName([string]$frame.ScriptName)
+                    $frameLine = [int]$frame.ScriptLineNumber
+                    if ($frameLine -gt 0 -and
+                        $frameFunction -match '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})$' -and
+                        $frameFile -match '^(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1$') {
+                        $frameText = '{0}@{1}:{2}' -f $frameFunction, $frameFile, $frameLine
+                        if (-not $callbackFrames.Contains($frameText)) { $callbackFrames.Add($frameText) }
+                        if ($callbackFrames.Count -ge 12) { break }
+                    }
+                }
+            } catch { }
+        }
         if (-not $callbackException.Data.Contains('STCVRC.CallbackFrames')) {
             $callbackException.Data['STCVRC.CallbackFrames'] = $callbackFrames.ToArray()
         }
