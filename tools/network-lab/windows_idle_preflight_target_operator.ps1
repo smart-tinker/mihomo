@@ -238,13 +238,8 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $progressState.ActionStep = 'action-install-overlay-core'
             $null = Install-CandidateCore -InstallDirectory $install2510 -Phase '2.5.10 overlay' -HelperVersion '2.5.10' -CorePath $sourceCore -ExpectedSha256 $candidateCoreSha
 
-            $progressState.ActionStep = 'action-install-candidate-idle-service'
-            $candidateCorePair = Get-CvrCorePairPreimage -InstallDirectory $install2510 -BackupRoot (Join-Path $context.StageRoot 'local')
-            if ($candidateCorePair.programFiles.sha256 -cne $candidateCoreSha -or $candidateCorePair.service.sha256 -cne $candidateCoreSha) {
-                throw 'Candidate core pair changed before native traffic verification.'
-            }
-            $candidateIdleObservation = Install-CvrIdleService -Version '2.5.10' -InstallDirectory $install2510 -ProgramFilesEntry $candidateCorePair.programFiles -CoreEntry $candidateCorePair.service -CoreShouldBeRunning $false
-            $null = Assert-CvrIdleBaseline @candidateIdleObservation
+            $progressState.ActionStep = 'action-stop-before-native-exercise'
+            $null = Stop-CvrRunnerRuntime
 
             $progressState.ActionStep = 'action-candidate-traffic'
             $trafficChallenge = [Guid]::NewGuid().ToString('N')

@@ -575,16 +575,6 @@ $candidateTrafficScript = {
                 throw 'Candidate traffic request core bytes differ from the pinned native install.'
             }
         }
-        $nativeCallbackContext.CandidateTrafficStage = 'service-executable'
-        $nativeCallbackContext.CandidateServiceExecutablePresent = [bool](Test-Path -LiteralPath $expectedServiceExe -PathType Leaf)
-        if ($nativeCallbackContext.CandidateServiceExecutablePresent) {
-            $nativeServiceExeSha256 = (Get-FileHash -LiteralPath $expectedServiceExe -Algorithm SHA256).Hash.ToLowerInvariant()
-            $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin = ($nativeServiceExeSha256 -ceq [string]$request.candidateServiceExeSha256)
-        }
-        if (-not $nativeCallbackContext.CandidateServiceExecutablePresent -or
-            -not $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin) {
-            throw 'Candidate traffic request service executable differs from its pin.'
-        }
         $nativeCallbackContext.CandidateTrafficStage = 'receipt-create'
         $receiptPath = Join-Path $env:RUNNER_TEMP ('stcvrc-candidate-traffic-' + [string]$request.challenge + '.json')
         if (Test-Path -LiteralPath $receiptPath) { throw 'Refusing a preexisting candidate traffic receipt.' }
@@ -598,6 +588,16 @@ $candidateTrafficScript = {
             $nativeCallbackContext.CandidateTrafficNativeFailureDelta = [int]($nativeCallbackContext.NativeFailures.Count - $failureCount)
             $nativeCallbackContext.CandidateTrafficStage = 'native-failure-check'
             if ($nativeCallbackContext.CandidateTrafficNativeFailureDelta -gt 0) { throw 'Candidate native traffic acceptance failed.' }
+            $nativeCallbackContext.CandidateTrafficStage = 'service-executable'
+            $nativeCallbackContext.CandidateServiceExecutablePresent = [bool](Test-Path -LiteralPath $expectedServiceExe -PathType Leaf)
+            if ($nativeCallbackContext.CandidateServiceExecutablePresent) {
+                $nativeServiceExeSha256 = (Get-FileHash -LiteralPath $expectedServiceExe -Algorithm SHA256).Hash.ToLowerInvariant()
+                $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin = ($nativeServiceExeSha256 -ceq [string]$request.candidateServiceExeSha256)
+            }
+            if (-not $nativeCallbackContext.CandidateServiceExecutablePresent -or
+                -not $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin) {
+                throw 'Candidate traffic request service executable differs from its pin.'
+            }
             $nativeCallbackContext.CandidateTrafficStage = 'receipt-verify'
             if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Candidate native traffic receipt was not produced.' }
             $nativeCallbackContext.CandidateTrafficStage = 'receipt-parse'
