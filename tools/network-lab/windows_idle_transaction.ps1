@@ -33,7 +33,19 @@ function Invoke-CvrIdleCallback {
     }
     $invocation = @($invokeCallback.InvokeWithContext($FunctionContext, $variables, @()))
     if ($invocation.Count -ne 1) { throw 'Idle callback did not return one invocation result.' }
-    if (-not $invocation[0].Succeeded) { $PSCmdlet.ThrowTerminatingError($invocation[0].Failure) }
+    if (-not $invocation[0].Succeeded) {
+        $failure = $invocation[0].Failure
+        # InvokeWithContext wraps callback exceptions; preserve the callback error.
+        if ($failure.Exception -is [System.Management.Automation.MethodInvocationException] -and $failure.Exception.InnerException) {
+            $failure = [System.Management.Automation.ErrorRecord]::new(
+                $failure.Exception.InnerException,
+                $failure.FullyQualifiedErrorId,
+                $failure.CategoryInfo.Category,
+                $failure.TargetObject
+            )
+        }
+        $PSCmdlet.ThrowTerminatingError($failure)
+    }
     $invocation[0].Output
 }
 
