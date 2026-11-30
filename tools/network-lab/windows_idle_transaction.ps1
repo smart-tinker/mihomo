@@ -35,6 +35,14 @@ function Invoke-CvrIdleCallback {
     if ($invocation.Count -ne 1) { throw 'Idle callback did not return one invocation result.' }
     if (-not $invocation[0].Succeeded) {
         $failure = $invocation[0].Failure
+        $callbackName = [IO.Path]::GetFileName([string]$failure.InvocationInfo.ScriptName)
+        $callbackLine = [int]$failure.InvocationInfo.ScriptLineNumber
+        if ($callbackLine -gt 0 -and $callbackName -match '^[A-Za-z0-9_.-]{1,128}\.ps1$') {
+            $callbackException = $failure.Exception.GetBaseException()
+            if (-not $callbackException.Data.Contains('STCVRC.CallbackLocation')) {
+                $callbackException.Data['STCVRC.CallbackLocation'] = "${callbackName}:$callbackLine"
+            }
+        }
         # InvokeWithContext wraps callback exceptions; preserve the callback error.
         if ($failure.Exception -is [System.Management.Automation.MethodInvocationException] -and $failure.Exception.InnerException) {
             $failure = [System.Management.Automation.ErrorRecord]::new(
@@ -1480,8 +1488,10 @@ function Invoke-CvrIdlePreflightTargetTransaction {
         ActionErrorType = $null
         ActionPhase = 'action'
         ActionFailurePhase = $null
+        ActionFailureLocation = $null
         RestoreErrorType = $null
         RestoreFailurePhase = $null
+        RestoreFailureLocation = $null
         RestoreFailureSummary = $null
         VerifyErrorType = $null
         ActionResult = $null
@@ -1592,6 +1602,8 @@ function Invoke-CvrIdlePreflightTargetTransaction {
             } catch {
                 $handoffState.ActionFailurePhase = $handoffState.ActionPhase
                 $handoffState.ActionErrorType = $_.Exception.GetBaseException().GetType().Name
+                $failureLocation = [string]$_.Exception.GetBaseException().Data['STCVRC.CallbackLocation']
+                if ($failureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$') { $handoffState.ActionFailureLocation = $failureLocation }
                 throw 'candidate-action'
             }
         }.GetNewClosure()
@@ -1612,6 +1624,8 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                 $exception = $_.Exception.GetBaseException()
                 $handoffState.RestoreErrorType = $exception.GetType().Name
                 $handoffState.RestoreFailurePhase = 'restore'
+                $failureLocation = [string]$exception.Data['STCVRC.CallbackLocation']
+                if ($failureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$') { $handoffState.RestoreFailureLocation = $failureLocation }
                 if ([string]$exception.Message -cmatch '^RestoreVerificationFailure:(?<summary>(?:[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*Exception)(?:,(?:[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*Exception))*)$') {
                     $handoffState.RestoreFailureSummary = $Matches['summary']
                 }
@@ -1639,6 +1653,8 @@ function Invoke-CvrIdlePreflightTargetTransaction {
             } catch {
                 $handoffState.VerifyErrorType = $_.Exception.GetBaseException().GetType().Name
                 $handoffState.RestoreFailurePhase = 'verify'
+                $failureLocation = [string]$_.Exception.GetBaseException().Data['STCVRC.CallbackLocation']
+                if ($failureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$') { $handoffState.RestoreFailureLocation = $failureLocation }
                 throw 'restore-verification'
             }
         }.GetNewClosure()
@@ -1654,9 +1670,11 @@ function Invoke-CvrIdlePreflightTargetTransaction {
             status = if ($transaction.RestoreFailure) { 'RESTORE_FAILED' } elseif ($transaction.ActionFailure) { 'ACTION_FAILED_RESTORED' } else { 'PASS' }
             actionErrorType = $handoffState.ActionErrorType
             actionFailurePhase = if ($transaction.ActionFailure) { $handoffState.ActionFailurePhase } else { $null }
+            actionFailureLocation = if ($transaction.ActionFailure) { $handoffState.ActionFailureLocation } else { $null }
             restoreErrorType = if ($transaction.RestoreFailure) { if ($handoffState.RestoreErrorType) { $handoffState.RestoreErrorType } else { $handoffState.VerifyErrorType } } else { $null }
             restoreFailurePhase = if ($transaction.RestoreFailure) { $handoffState.RestoreFailurePhase } else { $null }
             restoreFailureSummary = if ($transaction.RestoreFailure) { $handoffState.RestoreFailureSummary } else { $null }
+            restoreFailureLocation = if ($transaction.RestoreFailure) { $handoffState.RestoreFailureLocation } else { $null }
         }
     } finally {
         if ($binding) {
