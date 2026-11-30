@@ -293,6 +293,23 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $serviceCore = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'clash-verge-service\cores\verge-mihomo.exe'))
             $progressState.ActionStep = 'candidate-stop-runtime'
             $null = Stop-CvrRunnerRuntime
+            $programFilesCoreState = 'missing'
+            try {
+                if (Test-Path -LiteralPath $programFilesCore -PathType Leaf) {
+                    $programFilesCoreItem = Get-Item -LiteralPath $programFilesCore -Force -ErrorAction Stop
+                    if (([int]$programFilesCoreItem.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        $programFilesCoreState = 'reparse'
+                    } else {
+                        $programFilesCoreState = if ((Get-CvrFileSha256 -LiteralPath $programFilesCore) -ceq $candidateCoreSha) { 'match' } else { 'sha-mismatch' }
+                    }
+                }
+            } catch { $programFilesCoreState = 'unreadable' }
+            if ($programFilesCoreState -cne 'match') {
+                Write-Host ('Candidate Program Files core check failed: programFiles=' + $programFilesCoreState)
+                throw 'Candidate 2.5.10 Program Files core differs from its pinned SHA.'
+            }
+            $progressState.ActionStep = 'candidate-restage-service-core'
+            $null = Install-CandidateCore -InstallDirectory $installDirectory -Phase '2.5.10 post-native exercise' -HelperVersion '2.5.10' -CorePath ([string]$capture.pinnedFiles.candidateCore) -ExpectedSha256 $candidateCoreSha
             $progressState.ActionStep = 'candidate-verify-core-pair'
             $candidateCorePairStates = [Collections.Generic.List[string]]::new()
             $candidateCorePairMismatch = $false

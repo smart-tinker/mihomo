@@ -817,6 +817,16 @@ class NativeWindowsAcceptanceContract(unittest.TestCase):
         invoke = operator.index("Invoke-CvrIdlePreflightTargetTransaction @targetTransactionArguments", verify)
         self.assertLess(action, candidate)
         self.assertLess(candidate, restore)
+        candidate_check = operator[candidate:restore]
+        precheck = "Candidate Program Files core check failed:"
+        restage = "$null = Install-CandidateCore -InstallDirectory $installDirectory -Phase '2.5.10 post-native exercise' -HelperVersion '2.5.10' -CorePath ([string]$capture.pinnedFiles.candidateCore) -ExpectedSha256 $candidateCoreSha"
+        pair_check = "$progressState.ActionStep = 'candidate-verify-core-pair'"
+        self.assertIn(precheck, candidate_check)
+        self.assertIn(restage, candidate_check)
+        self.assertIn("Candidate core pair check failed:", candidate_check)
+        self.assertLess(candidate_check.index("$null = Stop-CvrRunnerRuntime"), candidate_check.index(precheck))
+        self.assertLess(candidate_check.index(precheck), candidate_check.index(restage))
+        self.assertLess(candidate_check.index(restage), candidate_check.index(pair_check))
         action_script = operator[action:candidate]
         candidate_overlay_core = "$null = Install-CandidateCore -InstallDirectory $install2510 -Phase '2.5.10 overlay'"
         stop_runtime = "$null = Stop-CvrRunnerRuntime"
