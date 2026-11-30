@@ -1445,7 +1445,7 @@ exit ([int]$operatorExitCode)
 
     $failedActionArguments = @{}
     foreach ($key in $transactionArguments.Keys) { $failedActionArguments[$key] = $transactionArguments[$key] }
-    $failureProgressState = [PSCustomObject]@{ ActionStep = 'not-started'; RestoreStep = 'not-started' }
+    $failureProgressState = [ordered]@{ ActionStep = 'not-started'; RestoreStep = 'not-started' }
     $failedActionArguments.ProgressState = $failureProgressState
     $failedActionArguments.ActionScript = {
         param($context)
@@ -1542,6 +1542,7 @@ exit ([int]$operatorExitCode)
 
     $restoreFailureArguments = @{}
     foreach ($key in $transactionArguments.Keys) { $restoreFailureArguments[$key] = $transactionArguments[$key] }
+    $restoreFailureArguments.ProgressState = [ordered]@{ ActionStep = 'not-started'; RestoreStep = 'not-started' }
     $restoreFailureArguments.RestoreScript = {
         param($context, $actionResult)
         $script:preflightHandoffRestoreCalls++
@@ -1556,6 +1557,7 @@ exit ([int]$operatorExitCode)
         $null -eq $restoreFailure.actionErrorType -and
         $restoreFailure.restoreErrorType -ceq 'RuntimeException' -and
         $restoreFailure.restoreFailurePhase -ceq 'restore' -and
+        $restoreFailure.restoreFailureStep -ceq 'restore-callback' -and
         $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $script:preflightHandoffActionCalls -eq 5 -and
         $restoreFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and

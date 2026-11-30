@@ -673,9 +673,11 @@ if ($targetTransactionResult.candidateTrafficVerification.status -ceq 'PASS') {
     $transactionFailure = 'MissingCandidateTrafficVerification'
 }
 if ($targetTransactionResult.actionFailurePhase) { Write-Host "Candidate failure phase: $($targetTransactionResult.actionFailurePhase)" }
+if ($targetTransactionResult.actionFailureStep -match '^[a-z][a-z0-9-]{0,63}$') { Write-Host "Candidate failure step: $($targetTransactionResult.actionFailureStep)" }
 if ($targetTransactionResult.actionFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$') { Write-Host "Candidate failure location: $($targetTransactionResult.actionFailureLocation)" }
 if (@($targetTransactionResult.actionFailureFrames).Count -gt 0) { Write-Host ('Candidate failure frames: ' + (@($targetTransactionResult.actionFailureFrames) -join ' | ')) }
 if ($targetTransactionResult.restoreFailurePhase) { Write-Host "Idle restore failure phase: $($targetTransactionResult.restoreFailurePhase)" }
+if ($targetTransactionResult.restoreFailureStep -match '^[a-z][a-z0-9-]{0,63}$') { Write-Host "Idle restore failure step: $($targetTransactionResult.restoreFailureStep)" }
 if ($targetTransactionResult.restoreFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$') { Write-Host "Idle restore failure location: $($targetTransactionResult.restoreFailureLocation)" }
 if (@($targetTransactionResult.restoreFailureFrames).Count -gt 0) { Write-Host ('Idle restore failure frames: ' + (@($targetTransactionResult.restoreFailureFrames) -join ' | ')) }
 if ($targetTransactionResult.restoreFailureSummary) { Write-Host "Idle restore summary: $($targetTransactionResult.restoreFailureSummary)" }

@@ -188,6 +188,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
     $trafficSummary = [PSCustomObject]@{
         value = [PSCustomObject]@{ status='NOT_RUN'; protocols=@(); processIds=@(); candidateCoreSha256=$null; candidateGuiSha256=$null; candidateServiceExeSha256=$null; verifiedAtUtc=$null }
     }
+    $progressState = [ordered]@{ ActionStep='not-started'; RestoreStep='not-started' }
 
     $targetTransactionArguments = @{
         CaptureReceiptPath = $CaptureReceiptPath
@@ -199,13 +200,16 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         ExpectedTargetIdentity = $ExpectedTargetIdentity
         ExpectedPins = $normalizedExpectedPins
         CallbackFunctions = $callbackFunctions
+        ProgressState = $progressState
         RefreshObservationScript = {
             param($capture)
             Get-CvrIdleOperatorFreshObservation -Capture $capture -ExpectedPins $refreshPins
         }.GetNewClosure()
         ActionScript = {
             param($context)
+            $progressState.ActionStep = 'action-initialize-runtime'
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
+            $progressState.ActionStep = 'action-validate-idle-baseline'
             $capture = $context.Capture
             $installDirectory = [IO.Path]::GetFullPath([string]$capture.installDirectory)
             $candidateCoreSha = [string]$context.ExpectedPins.candidateCore
@@ -215,17 +219,24 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 [string]$capture.corePair.service.sha256 -cne [string]$context.ExpectedPins.serviceCore) {
                 throw 'Captured 2.5.8 Program Files or service core SHA does not match its independent preimage pin.'
             }
+            $progressState.ActionStep = 'action-verify-candidate-core'
             $sourceCore = [string]$capture.pinnedFiles.candidateCore
             if ((Get-CvrFileSha256 -LiteralPath $sourceCore) -cne $candidateCoreSha) {
                 throw 'Staged candidate core changed after packaged Capture/Preflight.'
             }
+            $progressState.ActionStep = 'action-stop-runtime'
             $null = Stop-CvrRunnerRuntime
+            $progressState.ActionStep = 'action-install-2-5-10'
             $install2510 = Invoke-CvrInstaller -Version '2.5.10' -Arguments @('/S','/P','/UPDATE','/NS') -PreserveCorePair
             if ([IO.Path]::GetFullPath($install2510) -ine $installDirectory) { throw 'CVR 2.5.10 update changed the captured install directory.' }
+            $progressState.ActionStep = 'action-install-candidate-core'
             $null = Install-CandidateCore -InstallDirectory $install2510 -Phase '2.5.10 update' -HelperVersion '2.5.10' -CorePath $sourceCore -ExpectedSha256 $candidateCoreSha
+            $progressState.ActionStep = 'action-overlay-reinstall'
             $null = Invoke-CvrOverlayReinstall -InstallDirectory $install2510
+            $progressState.ActionStep = 'action-install-overlay-core'
             $null = Install-CandidateCore -InstallDirectory $install2510 -Phase '2.5.10 overlay' -HelperVersion '2.5.10' -CorePath $sourceCore -ExpectedSha256 $candidateCoreSha
 
+            $progressState.ActionStep = 'action-candidate-traffic'
             $trafficChallenge = [Guid]::NewGuid().ToString('N')
             $trafficRequest = [PSCustomObject]@{
                 challenge = $trafficChallenge
@@ -264,15 +275,20 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         }.GetNewClosure()
         CandidateCheckScript = {
             param($context,$actionResult)
+            $progressState.ActionStep = 'candidate-initialize-runtime'
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
+            $progressState.ActionStep = 'candidate-verify-identity'
             $null = Assert-CvrIdlePackagedCandidateIdentity -Context $context -ActionResult $actionResult
+            $progressState.ActionStep = 'candidate-verify-traffic'
             $trafficSummary.value = Assert-CvrIdleCandidateTrafficVerification -Verification $actionResult.trafficVerification -Request $actionResult.trafficRequest -StartedUtc $actionResult.trafficStartedUtc -CompletedUtc $actionResult.trafficCompletedUtc
             $capture = $context.Capture
             $installDirectory = [IO.Path]::GetFullPath([string]$capture.installDirectory)
             $candidateCoreSha = [string]$context.ExpectedPins.candidateCore
             $programFilesCore = [IO.Path]::GetFullPath((Join-Path $installDirectory 'verge-mihomo.exe'))
             $serviceCore = [IO.Path]::GetFullPath((Join-Path $env:ProgramData 'clash-verge-service\cores\verge-mihomo.exe'))
+            $progressState.ActionStep = 'candidate-stop-runtime'
             $null = Stop-CvrRunnerRuntime
+            $progressState.ActionStep = 'candidate-verify-core-pair'
             foreach ($entry in @(
                 [PSCustomObject]@{ path=$programFilesCore; expected=$candidateCoreSha },
                 [PSCustomObject]@{ path=$serviceCore; expected=$candidateCoreSha }
@@ -284,17 +300,22 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 }
             }
             if ([IO.Path]::GetFullPath($programFilesCore) -ieq [IO.Path]::GetFullPath($serviceCore)) { throw 'Candidate Program Files and service core paths are not separate.' }
+            $progressState.ActionStep = 'candidate-capture-core-preimages'
             $candidateCorePair = Get-CvrCorePairPreimage -InstallDirectory $installDirectory -BackupRoot (Join-Path $context.StageRoot 'local')
             if ($candidateCorePair.programFiles.sha256 -cne $candidateCoreSha -or $candidateCorePair.service.sha256 -cne $candidateCoreSha) {
                 throw 'Candidate 2.5.10 core pair did not retain both separately verified candidate SHA values.'
             }
+            $progressState.ActionStep = 'candidate-install-idle-service'
             $candidateIdleObservation = Install-CvrIdleService -Version '2.5.10' -InstallDirectory $installDirectory -ProgramFilesEntry $candidateCorePair.programFiles -CoreEntry $candidateCorePair.service -CoreShouldBeRunning $false
+            $progressState.ActionStep = 'candidate-verify-idle-service'
             $null = Assert-CvrIdleBaseline @candidateIdleObservation
+            $progressState.ActionStep = 'candidate-stop-runtime-final'
             $null = Stop-CvrRunnerRuntime
             return [bool]$true
         }.GetNewClosure()
         RestoreScript = {
             param($context,$actionResult)
+            $progressState.RestoreStep = 'restore-initialize-runtime'
             $null = Initialize-CvrIdleTargetRuntime -Context $context -ExpectedCandidateGuiSha256 $candidateGuiSha -ExpectedCandidateServiceExeSha256 $candidateServiceExeSha -NativeFailures $runtimeLists.NativeFailures -NativeIntervals $runtimeLists.NativeIntervals -PhaseBoundaries $runtimeLists.PhaseBoundaries
             $capture = $context.Capture
             $localRoot = Join-Path ([IO.Path]::GetFullPath([string]$context.StageRoot)) 'local'
@@ -304,14 +325,17 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $restoreState = [PSCustomObject]@{ recoveryVerificationErrorType=$null }
             $stopScript = { Stop-CvrRunnerRuntime }.GetNewClosure()
 
+            $progressState.RestoreStep = 'restore-stop-before-installer'
             $installRestore = {
                 try {
+                    $progressState.RestoreStep = 'restore-install-2-5-8'
                     $installRecovered = Invoke-CvrInstaller -Version '2.5.8' -Arguments @('/S','/P','/UPDATE','/NS') -PreserveCorePair
                     if ([IO.Path]::GetFullPath($installRecovered) -ine $installDirectory) { throw 'install-directory' }
                 } catch { $restoreErrors.Add('installer:' + $_.Exception.GetBaseException().GetType().Name) }
             }.GetNewClosure()
             $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $installRestore -CallbackFunctions $callbackFunctions
 
+            $progressState.RestoreStep = 'restore-stop-before-preimages'
             $preimageRestore = {
                 try {
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui -Role 'gui' -ExpectedPath ([string]$capture.pinnedFiles.gui258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$context.ExpectedPins.gui258)
@@ -329,6 +353,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                         $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins -ExpectedLocalRoot $localRoot
                         $null = Assert-NoService
                         $null = Assert-NoCvrProcesses
+                        $progressState.RestoreStep = 'restore-2-5-8-recovery-acceptance'
                         $recoveryRequest = [PSCustomObject]@{
                             installDirectory = [string]$installDirectory
                             expectedProgramFilesCoreSha256 = [string]$capture.corePair.programFiles.sha256
@@ -344,6 +369,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             }.GetNewClosure()
             $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions
 
+            $progressState.RestoreStep = 'restore-stop-before-final-preimages'
             $finalRestore = {
                 try {
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui -Role 'gui' -ExpectedPath ([string]$capture.pinnedFiles.gui258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$context.ExpectedPins.gui258)
@@ -366,6 +392,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 }
                 if ($serviceRestoreReady) {
                     try {
+                        $progressState.RestoreStep = 'restore-idle-service'
                         $null = Install-CvrIdleService -Version '2.5.8' -InstallDirectory $installDirectory -ProgramFilesEntry $capture.corePair.programFiles -CoreEntry $capture.corePair.service -CoreShouldBeRunning $false
                     } catch { $restoreErrors.Add('idle-service-final:' + $_.Exception.GetBaseException().GetType().Name) }
                 }
@@ -373,6 +400,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 try { $null = Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'final idle rollback' } catch { $restoreErrors.Add('core-pair-verify:' + $_.Exception.GetBaseException().GetType().Name) }
                 try { $null = Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'final idle rollback' } catch { $restoreErrors.Add('legacy-verify:' + $_.Exception.GetBaseException().GetType().Name) }
                 try { $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins -ExpectedLocalRoot $localRoot } catch { $restoreErrors.Add('file-preimage-verify:' + $_.Exception.GetBaseException().GetType().Name) }
+                $progressState.RestoreStep = 'restore-verify-final-idle'
                 $restored = $null
                 try {
                     $restored = Get-CvrIdleBaselineObservation -Version '2.5.8' -InstallDirectory $installDirectory -CoreShouldBeRunning $false -ExpectedProgramFilesCoreSha256 $capture.corePair.programFiles.sha256 -ExpectedServiceCoreSha256 $capture.corePair.service.sha256
@@ -386,6 +414,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         }.GetNewClosure()
         VerifyScript = {
             param($context,$restored,$actionResult)
+            $progressState.RestoreStep = 'verify-restored-state'
             return Assert-CvrIdlePackagedRestoreState -Context $context -Restored $restored
         }.GetNewClosure()
     }
@@ -394,10 +423,12 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         status = [string]$targetTransactionResult.status
         actionErrorType = $targetTransactionResult.actionErrorType
         actionFailurePhase = $targetTransactionResult.actionFailurePhase
+        actionFailureStep = $targetTransactionResult.actionFailureStep
         actionFailureLocation = $targetTransactionResult.actionFailureLocation
         actionFailureFrames = $targetTransactionResult.actionFailureFrames
         restoreErrorType = $targetTransactionResult.restoreErrorType
         restoreFailurePhase = $targetTransactionResult.restoreFailurePhase
+        restoreFailureStep = $targetTransactionResult.restoreFailureStep
         restoreFailureSummary = $targetTransactionResult.restoreFailureSummary
         restoreFailureLocation = $targetTransactionResult.restoreFailureLocation
         restoreFailureFrames = $targetTransactionResult.restoreFailureFrames

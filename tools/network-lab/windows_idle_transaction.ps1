@@ -1529,7 +1529,8 @@ function Invoke-CvrIdlePreflightTargetTransaction {
         [Parameter(Mandatory = $true)][scriptblock]$CandidateCheckScript,
         [Parameter(Mandatory = $true)][scriptblock]$RestoreScript,
         [Parameter(Mandatory = $true)][scriptblock]$VerifyScript,
-        [System.Collections.IDictionary]$CallbackFunctions
+        [System.Collections.IDictionary]$CallbackFunctions,
+        [System.Collections.IDictionary]$ProgressState
     )
 
     if ($null -eq $CallbackFunctions) { $CallbackFunctions = Get-CvrIdleCallbackFunctionContext }
@@ -1645,8 +1646,10 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                     SourceManifestSha256 = $binding.SourceManifestSha256
                     ExpectedPins = $contextPins
                 }
+                if ($ProgressState) { $ProgressState['ActionStep'] = 'action-callback' }
                 $handoffState.ActionResult = Invoke-CvrIdleCallback -Callback $ActionScript -FunctionContext $CallbackFunctions -Arguments @($context)
                 $handoffState.ActionPhase = 'candidate-check'
+                if ($ProgressState) { $ProgressState['ActionStep'] = 'candidate-check' }
                 $candidateAccepted = Invoke-CvrIdleCallback -Callback $CandidateCheckScript -FunctionContext $CallbackFunctions -Arguments @($context, $handoffState.ActionResult)
                 if ($candidateAccepted -isnot [bool] -or -not $candidateAccepted) {
                     throw 'Candidate acceptance check did not pass.'
@@ -1673,6 +1676,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                     SourceManifestSha256 = $binding.SourceManifestSha256
                     ExpectedPins = $contextPins
                 }
+                if ($ProgressState) { $ProgressState['RestoreStep'] = 'restore-callback' }
                 $restoreResult = Invoke-CvrIdleCallback -Callback $RestoreScript -FunctionContext $CallbackFunctions -Arguments @($context, $handoffState.ActionResult)
                 return $restoreResult
             } catch {
@@ -1703,6 +1707,7 @@ function Invoke-CvrIdlePreflightTargetTransaction {
                     SourceManifestSha256 = $binding.SourceManifestSha256
                     ExpectedPins = $contextPins
                 }
+                if ($ProgressState) { $ProgressState['RestoreStep'] = 'verify-callback' }
                 $verified = Invoke-CvrIdleCallback -Callback $VerifyScript -FunctionContext $CallbackFunctions -Arguments @($context, $restoreResult, $handoffState.ActionResult)
                 if ($verified -isnot [bool] -or -not $verified) { throw 'Caller restore verification did not pass.' }
                 return [bool]$true
@@ -1724,14 +1729,24 @@ function Invoke-CvrIdlePreflightTargetTransaction {
             return $capture
         }.GetNewClosure()
         $transaction = Invoke-CvrIdleTargetTransaction -CaptureScript $captureScript -ExpectedTargetIdentity $ExpectedTargetIdentity -ExpectedPins $ExpectedPins -ActionScript $actionClosure -RestoreScript $restoreClosure -VerifyScript $verifyClosure -CallbackFunctions $CallbackFunctions
+        $actionFailureStep = $null
+        $restoreFailureStep = $null
+        if ($ProgressState -is [System.Collections.IDictionary]) {
+            $actionStep = $ProgressState['ActionStep']
+            $restoreStep = $ProgressState['RestoreStep']
+            if ($actionStep -is [string] -and $actionStep -match '^[a-z][a-z0-9-]{0,63}$') { $actionFailureStep = $actionStep }
+            if ($restoreStep -is [string] -and $restoreStep -match '^[a-z][a-z0-9-]{0,63}$') { $restoreFailureStep = $restoreStep }
+        }
         return [PSCustomObject]@{
             status = if ($transaction.RestoreFailure) { 'RESTORE_FAILED' } elseif ($transaction.ActionFailure) { 'ACTION_FAILED_RESTORED' } else { 'PASS' }
             actionErrorType = $handoffState.ActionErrorType
             actionFailurePhase = if ($transaction.ActionFailure) { $handoffState.ActionFailurePhase } else { $null }
+            actionFailureStep = if ($transaction.ActionFailure) { $actionFailureStep } else { $null }
             actionFailureLocation = if ($transaction.ActionFailure) { $handoffState.ActionFailureLocation } else { $null }
             actionFailureFrames = @($handoffState.ActionFailureFrames)
             restoreErrorType = if ($transaction.RestoreFailure) { if ($handoffState.RestoreErrorType) { $handoffState.RestoreErrorType } else { $handoffState.VerifyErrorType } } else { $null }
             restoreFailurePhase = if ($transaction.RestoreFailure) { $handoffState.RestoreFailurePhase } else { $null }
+            restoreFailureStep = if ($transaction.RestoreFailure) { $restoreFailureStep } else { $null }
             restoreFailureSummary = if ($transaction.RestoreFailure) { $handoffState.RestoreFailureSummary } else { $null }
             restoreFailureLocation = if ($transaction.RestoreFailure) { $handoffState.RestoreFailureLocation } else { $null }
             restoreFailureFrames = @($handoffState.RestoreFailureFrames)
