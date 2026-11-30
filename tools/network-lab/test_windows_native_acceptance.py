@@ -778,6 +778,7 @@ class NativeWindowsAcceptanceContract(unittest.TestCase):
 
     def test_public_installer_runs_candidate_from_captured_idle_baseline_and_restores_it(self):
         smoke = INSTALLER_SMOKE.read_text(encoding="utf-8")
+        native = (INSTALLER_SMOKE.parent / "windows_native_acceptance.ps1").read_text(encoding="utf-8")
         operator = (INSTALLER_SMOKE.parent / "windows_idle_preflight_target_operator.ps1").read_text(encoding="utf-8")
         runtime = (INSTALLER_SMOKE.parent / "windows_idle_target_runtime.ps1").read_text(encoding="utf-8")
         adapter = (INSTALLER_SMOKE.parent / "windows_idle_transaction.ps1").read_text(encoding="utf-8")
@@ -835,11 +836,29 @@ class NativeWindowsAcceptanceContract(unittest.TestCase):
         native_exercise = "Invoke-NativePhase -Phase exercise"
         service_executable_check = "$nativeCallbackContext.CandidateTrafficStage = 'service-executable'"
         self.assertIn(native_exercise, candidate_callback)
-        self.assertIn(service_executable_check, candidate_callback)
+        self.assertNotIn(
+            service_executable_check,
+            candidate_callback,
+            "native cleanup removes the service executable before the outer callback returns",
+        )
+
+        start_service = native.split("function Start-CvrService", 1)[1].split("\nfunction ", 1)[0]
+        service_identity = native.split("function Assert-LiveServiceIdentity", 1)[1].split("\nfunction ", 1)[0]
         self.assertLess(
-            candidate_callback.index(native_exercise),
-            candidate_callback.index(service_executable_check),
-            "service executable pin must be checked after native CVR installs it",
+            start_service.index("Invoke-CvrCommand -Command 'install_service'"),
+            start_service.rindex("Assert-LiveServiceIdentity"),
+        )
+        for assertion in (
+            "if (-not [StringComparer]::OrdinalIgnoreCase.Equals($serviceExe, $expected))",
+            "if (-not (Test-Path -LiteralPath $serviceExe -PathType Leaf))",
+            "if ($serviceHash -ne $script:expectedServiceSha)",
+        ):
+            with self.subTest(service_identity=assertion):
+                self.assertIn(assertion, service_identity)
+        self.assertIn("candidateServiceExeSha256 = $script:expectedServiceSha", native)
+        self.assertIn(
+            "-not $candidateServiceExe -or [string]$candidateServiceExe.Value -cne [string]$Request.candidateServiceExeSha256",
+            operator,
         )
         self.assertLess(restore, verify)
         self.assertLess(verify, invoke)
