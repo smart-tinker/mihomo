@@ -1425,6 +1425,7 @@ exit ([int]$operatorExitCode)
     Assert-PreflightTest (
         $candidateRejected.status -ceq 'ACTION_FAILED_RESTORED' -and
         $candidateRejected.actionErrorType -ceq 'RuntimeException' -and
+        $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
         $candidateRejected.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 2 -and
         -not $script:syntheticCandidateRunning
@@ -1459,6 +1460,7 @@ exit ([int]$operatorExitCode)
     Assert-PreflightTest (
         $actionFailure.status -ceq 'ACTION_FAILED_RESTORED' -and
         $actionFailure.actionErrorType -ceq 'RuntimeException' -and
+        $actionFailure.actionFailurePhase -ceq 'action' -and
         $actionFailure.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 3 -and
         -not $script:syntheticCandidateRunning
@@ -1525,7 +1527,7 @@ exit ([int]$operatorExitCode)
         param($context, $actionResult)
         $script:preflightHandoffRestoreCalls++
         $script:syntheticCandidateRunning = $false
-        throw 'synthetic restore failure'
+        throw 'RestoreVerificationFailure:idle-service-final:RuntimeException'
     }
     $restoreFailure = Invoke-CvrIdlePreflightTargetTransaction @restoreFailureArguments
     $afterRestoreFailure = Get-PreflightTestSnapshot -Paths $handoffTargets
@@ -1533,6 +1535,7 @@ exit ([int]$operatorExitCode)
         $restoreFailure.status -ceq 'RESTORE_FAILED' -and
         $null -eq $restoreFailure.actionErrorType -and
         $restoreFailure.restoreErrorType -ceq 'RuntimeException' -and
+        $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $script:preflightHandoffActionCalls -eq 5 -and
         $script:preflightHandoffCandidateChecks -eq 2 -and
         $script:preflightHandoffRestoreCalls -eq 5 -and
