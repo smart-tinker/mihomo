@@ -1445,8 +1445,11 @@ exit ([int]$operatorExitCode)
 
     $failedActionArguments = @{}
     foreach ($key in $transactionArguments.Keys) { $failedActionArguments[$key] = $transactionArguments[$key] }
+    $failureProgressState = [PSCustomObject]@{ ActionStep = 'not-started'; RestoreStep = 'not-started' }
+    $failedActionArguments.ProgressState = $failureProgressState
     $failedActionArguments.ActionScript = {
         param($context)
+        $failureProgressState.ActionStep = 'synthetic-action-callback'
         $script:preflightHandoffActionCalls++
         $script:syntheticCandidateRunning = $true
         $candidateCoreBytes = [IO.File]::ReadAllBytes([string]$context.Capture.pinnedFiles.candidateCore)
@@ -1471,6 +1474,7 @@ exit ([int]$operatorExitCode)
         $actionFailure.status -ceq 'ACTION_FAILED_RESTORED' -and
         $actionFailure.actionErrorType -ceq 'RuntimeException' -and
         $actionFailure.actionFailurePhase -ceq 'action' -and
+        $actionFailure.actionFailureStep -ceq 'synthetic-action-callback' -and
         $actionFailure.actionFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         @($actionFailure.actionFailureFrames).Count -gt 0 -and
         @($actionFailure.actionFailureFrames | Where-Object { $_ -match '@test_windows_idle_preflight\.ps1:' }).Count -gt 0 -and
