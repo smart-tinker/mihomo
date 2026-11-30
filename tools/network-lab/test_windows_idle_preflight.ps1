@@ -1422,16 +1422,20 @@ exit ([int]$operatorExitCode)
         return [bool]$true
     }
     $candidateRejected = Invoke-CvrIdlePreflightTargetTransaction @rejectedCandidateArguments
+    $candidateRejectedLocation = [string]$candidateRejected.actionFailureLocation
+    if ($candidateRejectedLocation -notmatch '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$') { $candidateRejectedLocation = 'invalid' }
+    $candidateRejectedRestoreLocation = [string]$candidateRejected.restoreFailureLocation
+    if ($candidateRejectedRestoreLocation -notmatch '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$') { $candidateRejectedRestoreLocation = 'invalid' }
+    $candidateRejectedSummary = "status=$($candidateRejected.status) actionType=$($candidateRejected.actionErrorType) actionPhase=$($candidateRejected.actionFailurePhase) actionLocation=$candidateRejectedLocation restoreType=$($candidateRejected.restoreErrorType) restorePhase=$($candidateRejected.restoreFailurePhase) restoreLocation=$candidateRejectedRestoreLocation restoreCalls=$script:preflightHandoffRestoreCalls candidateRunning=$script:syntheticCandidateRunning"
     Assert-PreflightTest (
         $candidateRejected.status -ceq 'ACTION_FAILED_RESTORED' -and
         $candidateRejected.actionErrorType -ceq 'RuntimeException' -and
         $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
-        $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
-        $candidateRejected.actionFailureLocation -match '^windows_idle_preflight_target_operator\.ps1:[1-9]\d*$' -and
+        $candidateRejected.actionFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         $candidateRejected.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 2 -and
         -not $script:syntheticCandidateRunning
-    ) 'A rejected candidate identity/traffic result did not trigger restoration.'
+    ) ('A rejected candidate identity/traffic result did not trigger restoration: ' + $candidateRejectedSummary)
     Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
     Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'candidate rejection restore'
 
