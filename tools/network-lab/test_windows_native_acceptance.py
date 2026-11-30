@@ -817,16 +817,30 @@ class NativeWindowsAcceptanceContract(unittest.TestCase):
         self.assertLess(action, candidate)
         self.assertLess(candidate, restore)
         action_script = operator[action:candidate]
-        candidate_core_install = "$null = Install-CandidateCore -InstallDirectory $install2510 -Phase '2.5.10 overlay'"
-        candidate_pair = "Get-CvrCorePairPreimage -InstallDirectory $install2510"
+        candidate_overlay_core = "$null = Install-CandidateCore -InstallDirectory $install2510 -Phase '2.5.10 overlay'"
+        stop_runtime = "$null = Stop-CvrRunnerRuntime"
         service_install = "Install-CvrIdleService -Version '2.5.10'"
         traffic_invoke = "Invoke-CvrIdleCallback -Callback $candidateTrafficScript"
-        self.assertIn(candidate_core_install, action_script)
-        self.assertIn(candidate_pair, action_script)
-        self.assertIn(service_install, action_script, "candidate service must be installed from the pinned package before traffic")
-        self.assertLess(action_script.index(candidate_core_install), action_script.index(candidate_pair))
-        self.assertLess(action_script.index(candidate_pair), action_script.index(service_install))
-        self.assertLess(action_script.index(service_install), action_script.index(traffic_invoke))
+        self.assertIn(candidate_overlay_core, action_script)
+        self.assertNotIn(service_install, action_script, "native exercise must install the candidate service from the pinned GUI")
+        self.assertIn(stop_runtime, action_script)
+        overlay_index = action_script.index(candidate_overlay_core)
+        post_overlay_stop = action_script.find(stop_runtime, overlay_index)
+        self.assertNotEqual(post_overlay_stop, -1, "native exercise must start with the candidate service removed")
+        self.assertLess(post_overlay_stop, action_script.index(traffic_invoke))
+
+        callback_start = smoke.index("$candidateTrafficScript = {")
+        callback_end = smoke.index("$recoveryVerificationScript = {", callback_start)
+        candidate_callback = smoke[callback_start:callback_end]
+        native_exercise = "Invoke-NativePhase -Phase exercise"
+        service_executable_check = "$nativeCallbackContext.CandidateTrafficStage = 'service-executable'"
+        self.assertIn(native_exercise, candidate_callback)
+        self.assertIn(service_executable_check, candidate_callback)
+        self.assertLess(
+            candidate_callback.index(native_exercise),
+            candidate_callback.index(service_executable_check),
+            "service executable pin must be checked after native CVR installs it",
+        )
         self.assertLess(restore, verify)
         self.assertLess(verify, invoke)
 
