@@ -1427,6 +1427,7 @@ exit ([int]$operatorExitCode)
         $candidateRejected.actionErrorType -ceq 'RuntimeException' -and
         $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
         $candidateRejected.actionFailurePhase -ceq 'candidate-check' -and
+        $candidateRejected.actionFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$' -and
         $candidateRejected.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 2 -and
         -not $script:syntheticCandidateRunning
@@ -1463,6 +1464,7 @@ exit ([int]$operatorExitCode)
         $actionFailure.actionErrorType -ceq 'RuntimeException' -and
         $actionFailure.actionFailurePhase -ceq 'action' -and
         $actionFailure.actionFailurePhase -ceq 'action' -and
+        $actionFailure.actionFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$' -and
         $actionFailure.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 3 -and
         -not $script:syntheticCandidateRunning
@@ -1541,6 +1543,7 @@ exit ([int]$operatorExitCode)
         $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $script:preflightHandoffActionCalls -eq 5 -and
+        $restoreFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$' -and
         $script:preflightHandoffCandidateChecks -eq 2 -and
         $script:preflightHandoffRestoreCalls -eq 5 -and
         -not $script:syntheticCandidateRunning -and
@@ -1566,6 +1569,8 @@ exit ([int]$operatorExitCode)
         $null -eq $verifyFailure.actionErrorType -and
         $verifyFailure.restoreErrorType -ceq 'RuntimeException' -and
         $verifyFailure.restoreFailurePhase -ceq 'verify' -and
+        $null -eq $verifyFailure.restoreFailureSummary -and
+        $verifyFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]+\.ps1:[1-9]\d*$'
         $null -eq $verifyFailure.restoreFailureSummary
     ) 'A failed final-state verification was not reported as a verify-phase RESTORE_FAILED.'
     Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
