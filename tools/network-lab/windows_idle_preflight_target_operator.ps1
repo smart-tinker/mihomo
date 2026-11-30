@@ -294,15 +294,29 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
             $progressState.ActionStep = 'candidate-stop-runtime'
             $null = Stop-CvrRunnerRuntime
             $progressState.ActionStep = 'candidate-verify-core-pair'
+            $candidateCorePairStates = [Collections.Generic.List[string]]::new()
+            $candidateCorePairMismatch = $false
             foreach ($entry in @(
-                [PSCustomObject]@{ path=$programFilesCore; expected=$candidateCoreSha },
-                [PSCustomObject]@{ path=$serviceCore; expected=$candidateCoreSha }
+                [PSCustomObject]@{ role='programFiles'; path=$programFilesCore; expected=$candidateCoreSha },
+                [PSCustomObject]@{ role='service'; path=$serviceCore; expected=$candidateCoreSha }
             )) {
-                if (-not (Test-Path -LiteralPath $entry.path -PathType Leaf) -or
-                    (([int](Get-Item -LiteralPath $entry.path -Force -ErrorAction Stop).Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
-                    (Get-CvrFileSha256 -LiteralPath $entry.path) -cne $entry.expected) {
-                    throw 'Candidate 2.5.10 Program Files or service core differs from its pinned SHA.'
-                }
+                $state = 'missing'
+                try {
+                    if (Test-Path -LiteralPath $entry.path -PathType Leaf) {
+                        $item = Get-Item -LiteralPath $entry.path -Force -ErrorAction Stop
+                        if (([int]$item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+                            $state = 'reparse'
+                        } else {
+                            $state = if ((Get-CvrFileSha256 -LiteralPath $entry.path) -ceq $entry.expected) { 'match' } else { 'sha-mismatch' }
+                        }
+                    }
+                } catch { $state = 'unreadable' }
+                $candidateCorePairStates.Add("$($entry.role)=$state")
+                if ($state -cne 'match') { $candidateCorePairMismatch = $true }
+            }
+            if ($candidateCorePairMismatch) {
+                Write-Host ('Candidate core pair check failed: ' + ($candidateCorePairStates -join ' '))
+                throw 'Candidate 2.5.10 Program Files or service core differs from its pinned SHA.'
             }
             if ([IO.Path]::GetFullPath($programFilesCore) -ieq [IO.Path]::GetFullPath($serviceCore)) { throw 'Candidate Program Files and service core paths are not separate.' }
             $progressState.ActionStep = 'candidate-capture-core-preimages'
