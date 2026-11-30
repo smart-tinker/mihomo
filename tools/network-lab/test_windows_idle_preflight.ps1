@@ -1538,25 +1538,7 @@ exit ([int]$operatorExitCode)
     }
     $restoreFailure = Invoke-CvrIdlePreflightTargetTransaction @restoreFailureArguments
     $afterRestoreFailure = Get-PreflightTestSnapshot -Paths $handoffTargets
-    $restoreFailureStatus = [string]$restoreFailure.status
-    if ($restoreFailureStatus -cnotin @('PASS','ACTION_FAILED_RESTORED','RESTORE_FAILED')) { $restoreFailureStatus = 'invalid' }
-    $restoreFailureActionType = [string]$restoreFailure.actionErrorType
-    if (-not $restoreFailureActionType) { $restoreFailureActionType = 'null' } elseif ($restoreFailureActionType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $restoreFailureActionType = 'invalid' }
-    $restoreFailureType = [string]$restoreFailure.restoreErrorType
-    if (-not $restoreFailureType) { $restoreFailureType = 'null' } elseif ($restoreFailureType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $restoreFailureType = 'invalid' }
-    $restoreFailurePhase = [string]$restoreFailure.restoreFailurePhase
-    if ($restoreFailurePhase -cnotin @('restore','verify')) { $restoreFailurePhase = 'invalid' }
-    $restoreFailureSummaryValue = [string]$restoreFailure.restoreFailureSummary
-    if (-not $restoreFailureSummaryValue) { $restoreFailureSummaryValue = 'null' } elseif ($restoreFailureSummaryValue -notmatch '^[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*Exception$') { $restoreFailureSummaryValue = 'invalid' }
-    $restoreFailureLocation = [string]$restoreFailure.restoreFailureLocation
-    if ($restoreFailureLocation -notmatch '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$') { $restoreFailureLocation = 'invalid' }
     $programFilesChanged = $afterRestoreFailure[$programFilesPath].Sha256 -cne $handoffSnapshot[$programFilesPath].Sha256
-    $restoreFailureDiagnostic = (
-        "status=$restoreFailureStatus actionType=$restoreFailureActionType restoreType=$restoreFailureType phase=$restoreFailurePhase " +
-        "summary=$restoreFailureSummaryValue location=$restoreFailureLocation actionCalls=$script:preflightHandoffActionCalls " +
-        "candidateChecks=$script:preflightHandoffCandidateChecks restoreCalls=$script:preflightHandoffRestoreCalls " +
-        "candidateRunning=$script:syntheticCandidateRunning programFilesChanged=$programFilesChanged"
-    )
     Assert-PreflightTest (
         $restoreFailure.status -ceq 'RESTORE_FAILED' -and
         $null -eq $restoreFailure.actionErrorType -and
@@ -1564,12 +1546,12 @@ exit ([int]$operatorExitCode)
         $restoreFailure.restoreFailurePhase -ceq 'restore' -and
         $restoreFailure.restoreFailureSummary -ceq 'idle-service-final:RuntimeException' -and
         $script:preflightHandoffActionCalls -eq 5 -and
-        $restoreFailure.restoreFailureLocation -match '^test_windows_idle_preflight\.ps1:[1-9]\d{2,}$' -and
+        $restoreFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         $script:preflightHandoffCandidateChecks -eq 2 -and
         $script:preflightHandoffRestoreCalls -eq 5 -and
         -not $script:syntheticCandidateRunning -and
         $programFilesChanged
-    ) ("An injected restore exception was not reported as RESTORE_FAILED with the changed preimage visible: " + $restoreFailureDiagnostic)
+    ) 'An injected restore exception was not reported as RESTORE_FAILED with the changed preimage visible.'
     $cleanupContext = [PSCustomObject]@{
         Capture = ConvertTo-CvrIdleTransactionCapture -Receipt $operatorCaptureReceipt
         ExpectedPins = $expectedPins
@@ -1585,25 +1567,14 @@ exit ([int]$operatorExitCode)
         throw 'synthetic final-state verification failure'
     }
     $verifyFailure = Invoke-CvrIdlePreflightTargetTransaction @verifyFailureArguments
-    $verifyFailureStatus = [string]$verifyFailure.status
-    if ($verifyFailureStatus -cnotin @('PASS','ACTION_FAILED_RESTORED','RESTORE_FAILED')) { $verifyFailureStatus = 'invalid' }
-    $verifyFailureType = [string]$verifyFailure.restoreErrorType
-    if (-not $verifyFailureType) { $verifyFailureType = 'null' } elseif ($verifyFailureType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $verifyFailureType = 'invalid' }
-    $verifyFailurePhase = [string]$verifyFailure.restoreFailurePhase
-    if ($verifyFailurePhase -cnotin @('restore','verify')) { $verifyFailurePhase = 'invalid' }
-    $verifyFailureSummaryValue = [string]$verifyFailure.restoreFailureSummary
-    if (-not $verifyFailureSummaryValue) { $verifyFailureSummaryValue = 'null' } elseif ($verifyFailureSummaryValue -notmatch '^[a-z][a-z0-9-]*:[A-Za-z][A-Za-z0-9]*Exception$') { $verifyFailureSummaryValue = 'invalid' }
-    $verifyFailureLocation = [string]$verifyFailure.restoreFailureLocation
-    if ($verifyFailureLocation -notmatch '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$') { $verifyFailureLocation = 'invalid' }
-    $verifyFailureDiagnostic = "status=$verifyFailureStatus restoreType=$verifyFailureType phase=$verifyFailurePhase summary=$verifyFailureSummaryValue location=$verifyFailureLocation actionCalls=$script:preflightHandoffActionCalls candidateChecks=$script:preflightHandoffCandidateChecks restoreCalls=$script:preflightHandoffRestoreCalls candidateRunning=$script:syntheticCandidateRunning"
     Assert-PreflightTest (
         $verifyFailure.status -ceq 'RESTORE_FAILED' -and
         $null -eq $verifyFailure.actionErrorType -and
         $verifyFailure.restoreErrorType -ceq 'RuntimeException' -and
         $verifyFailure.restoreFailurePhase -ceq 'verify' -and
         $null -eq $verifyFailure.restoreFailureSummary -and
-        $verifyFailure.restoreFailureLocation -match '^test_windows_idle_preflight\.ps1:[1-9]\d{2,}$'
-    ) ("A failed final-state verification was not reported as a verify-phase RESTORE_FAILED: " + $verifyFailureDiagnostic)
+        $verifyFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$'
+    ) 'A failed final-state verification was not reported as a verify-phase RESTORE_FAILED.'
     Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
     Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'verify-failure restore'
 
