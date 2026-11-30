@@ -549,43 +549,61 @@ function Install-CvrIdleService {
 }
 
 function Stop-CvrRunnerRuntime {
-    $service = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
-    if ($service) {
-        if ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
-            Stop-Service -Name 'clash_verge_service' -Force -ErrorAction Stop
-            $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
-        }
-        $null = & sc.exe delete 'clash_verge_service' 2>&1
-    }
-
-    $expectedGui = [IO.Path]::GetFullPath((Join-Path $script:installDirectory 'clash-verge.exe'))
-    $expectedServiceExe = [IO.Path]::GetFullPath((Join-Path $serviceData 'bin\clash-verge-service.exe'))
-    $expectedCoreDirectories = @(
-        [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath((Join-Path $script:installDirectory 'verge-mihomo.exe'))),
-        [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath((Join-Path $serviceData 'cores\verge-mihomo.exe')))
-    )
-    $processes = @(Get-CimInstance Win32_Process -Filter "Name='clash-verge.exe' OR Name='clash-verge-service.exe' OR Name='verge-mihomo.exe' OR Name='verge-mihomo-alpha.exe'" -ErrorAction Stop)
-    foreach ($process in $processes) {
-        if (-not $process.ExecutablePath) { throw 'Refusing cleanup without a CVR process path.' }
-        $path = [IO.Path]::GetFullPath([string]$process.ExecutablePath)
-        $owned = if ($process.Name -ieq 'clash-verge.exe') {
-            $path -ieq $expectedGui
-        } elseif ($process.Name -ieq 'clash-verge-service.exe') {
-            $path -ieq $expectedServiceExe
-        } elseif ($process.Name -ieq 'verge-mihomo.exe' -or $process.Name -ieq 'verge-mihomo-alpha.exe') {
-            [IO.Path]::GetDirectoryName($path) -in $expectedCoreDirectories
-        } else { $false }
-        if (-not $owned) { throw 'Refusing cleanup of an unowned CVR process.' }
-        Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
-    }
-
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
-    do {
-        $remaining = @(Get-CimInstance Win32_Process -Filter "Name='clash-verge.exe' OR Name='clash-verge-service.exe' OR Name='verge-mihomo.exe' OR Name='verge-mihomo-alpha.exe'" -ErrorAction Stop)
+    $stopStage = 'service-query'
+    try {
         $service = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
-        if (-not $remaining.Count -and -not $service) { break }
-        Start-Sleep -Milliseconds 250
-    } while ([DateTime]::UtcNow -lt $deadline)
-    if ($remaining.Count -or $service) { throw 'CVR runner runtime did not stop and delete within the bound.' }
-    Assert-NoCvrProcesses
+        if ($service) {
+            if ($service.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+                $stopStage = 'service-stop'
+                Stop-Service -Name 'clash_verge_service' -Force -ErrorAction Stop
+                $service.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
+            }
+            $stopStage = 'service-delete'
+            $null = & sc.exe delete 'clash_verge_service' 2>&1
+        }
+
+        $stopStage = 'resolve-owned-paths'
+        $expectedGui = [IO.Path]::GetFullPath((Join-Path $script:installDirectory 'clash-verge.exe'))
+        $expectedServiceExe = [IO.Path]::GetFullPath((Join-Path $serviceData 'bin\clash-verge-service.exe'))
+        $expectedCoreDirectories = @(
+            [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath((Join-Path $script:installDirectory 'verge-mihomo.exe'))),
+            [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath((Join-Path $serviceData 'cores\verge-mihomo.exe')))
+        )
+        $stopStage = 'process-query'
+        $processes = @(Get-CimInstance Win32_Process -Filter "Name='clash-verge.exe' OR Name='clash-verge-service.exe' OR Name='verge-mihomo.exe' OR Name='verge-mihomo-alpha.exe'" -ErrorAction Stop)
+        foreach ($process in $processes) {
+            $stopStage = 'process-owner-check'
+            if (-not $process.ExecutablePath) { throw 'Refusing cleanup without a CVR process path.' }
+            $path = [IO.Path]::GetFullPath([string]$process.ExecutablePath)
+            $owned = if ($process.Name -ieq 'clash-verge.exe') {
+                $path -ieq $expectedGui
+            } elseif ($process.Name -ieq 'clash-verge-service.exe') {
+                $path -ieq $expectedServiceExe
+            } elseif ($process.Name -ieq 'verge-mihomo.exe' -or $process.Name -ieq 'verge-mihomo-alpha.exe') {
+                [IO.Path]::GetDirectoryName($path) -in $expectedCoreDirectories
+            } else { $false }
+            if (-not $owned) { throw 'Refusing cleanup of an unowned CVR process.' }
+            $stopStage = 'process-stop'
+            Stop-Process -Id ([int]$process.ProcessId) -Force -ErrorAction Stop
+        }
+
+        $stopStage = 'process-wait'
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        do {
+            $remaining = @(Get-CimInstance Win32_Process -Filter "Name='clash-verge.exe' OR Name='clash-verge-service.exe' OR Name='verge-mihomo.exe' OR Name='verge-mihomo-alpha.exe'" -ErrorAction Stop)
+            $service = Get-Service -Name 'clash_verge_service' -ErrorAction SilentlyContinue
+            if (-not $remaining.Count -and -not $service) { break }
+            Start-Sleep -Milliseconds 250
+        } while ([DateTime]::UtcNow -lt $deadline)
+        $stopStage = 'process-wait-check'
+        if ($remaining.Count -or $service) { throw 'CVR runner runtime did not stop and delete within the bound.' }
+        $stopStage = 'final-process-check'
+        Assert-NoCvrProcesses
+    } catch {
+        $stopError = $_.Exception.GetBaseException()
+        $stopType = $stopError.GetType().Name
+        if ($stopType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $stopType = 'OtherException' }
+        Write-Host ("CVR runner stop diagnostic stage={0} type={1} hresult=0x{2}" -f $stopStage, $stopType, ([int]$stopError.HResult).ToString('X8')) -ForegroundColor Red
+        throw
+    }
 }

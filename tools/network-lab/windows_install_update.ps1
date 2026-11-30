@@ -548,6 +548,8 @@ $nativeCallbackContext = [PSCustomObject]@{
     CandidateTrafficErrorType = ''
     CandidateTrafficErrorHResult = ''
     CandidateTrafficNativeFailureDelta = -1
+    CandidateServiceExecutablePresent = $false
+    CandidateServiceExecutableHashMatchesPin = $false
 }
 $candidateTrafficScript = {
     param($request)
@@ -574,8 +576,13 @@ $candidateTrafficScript = {
             }
         }
         $nativeCallbackContext.CandidateTrafficStage = 'service-executable'
-        if (-not (Test-Path -LiteralPath $expectedServiceExe -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $expectedServiceExe -Algorithm SHA256).Hash.ToLowerInvariant() -cne [string]$request.candidateServiceExeSha256) {
+        $nativeCallbackContext.CandidateServiceExecutablePresent = [bool](Test-Path -LiteralPath $expectedServiceExe -PathType Leaf)
+        if ($nativeCallbackContext.CandidateServiceExecutablePresent) {
+            $nativeServiceExeSha256 = (Get-FileHash -LiteralPath $expectedServiceExe -Algorithm SHA256).Hash.ToLowerInvariant()
+            $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin = ($nativeServiceExeSha256 -ceq [string]$request.candidateServiceExeSha256)
+        }
+        if (-not $nativeCallbackContext.CandidateServiceExecutablePresent -or
+            -not $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin) {
             throw 'Candidate traffic request service executable differs from its pin.'
         }
         $nativeCallbackContext.CandidateTrafficStage = 'receipt-create'
@@ -691,7 +698,7 @@ try {
 $transactionFailure = $null
 $idleRestoreFailure = $null
 if ($nativeCallbackContext.CandidateTrafficStage -cne 'complete') {
-    Write-Host ("Candidate traffic callback diagnostic stage={0} type={1} hresult=0x{2} nativeFailureDelta={3}" -f [string]$nativeCallbackContext.CandidateTrafficStage, [string]$nativeCallbackContext.CandidateTrafficErrorType, [string]$nativeCallbackContext.CandidateTrafficErrorHResult, [int]$nativeCallbackContext.CandidateTrafficNativeFailureDelta) -ForegroundColor Red
+    Write-Host ("Candidate traffic callback diagnostic stage={0} type={1} hresult=0x{2} nativeFailureDelta={3} serviceExePresent={4} serviceExeHashMatchesPin={5}" -f [string]$nativeCallbackContext.CandidateTrafficStage, [string]$nativeCallbackContext.CandidateTrafficErrorType, [string]$nativeCallbackContext.CandidateTrafficErrorHResult, [int]$nativeCallbackContext.CandidateTrafficNativeFailureDelta, [bool]$nativeCallbackContext.CandidateServiceExecutablePresent, [bool]$nativeCallbackContext.CandidateServiceExecutableHashMatchesPin) -ForegroundColor Red
 }
 if ($targetTransactionResult.candidateTrafficVerification.status -ceq 'PASS') {
     Write-Host 'Candidate traffic receipt passed identity and probe checks before verified rollback.'
