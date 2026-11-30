@@ -1920,9 +1920,17 @@ exit ([int]$operatorExitCode)
     $failureLine = 'unknown'
     $failureSource = 'other'
     $failureCommand = 'other'
+    $failureStack = 'none'
     try {
         $candidateSource = [IO.Path]::GetFileName([string]$failure.InvocationInfo.ScriptName)
         if ($candidateSource -match '^(?:test_windows_idle_preflight|windows_[a-z0-9_-]+)\.ps1$') { $failureSource = $candidateSource }
+        $stackMatches = [regex]::Matches([string]$failure.ScriptStackTrace, '(?<file>(?:test_windows_idle_preflight|windows_[a-z0-9_-]+)\.ps1):\s*(?:line\s*)?(?<line>\d{1,5})', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        $safeStackFrames = @()
+        foreach ($stackMatch in $stackMatches) {
+            $safeStackFrames += ($stackMatch.Groups['file'].Value + '.ps1:' + $stackMatch.Groups['line'].Value)
+            if ($safeStackFrames.Count -ge 6) { break }
+        }
+        if ($safeStackFrames.Count -gt 0) { $failureStack = $safeStackFrames -join ',' }
         if ($failure.Exception -is [System.Management.Automation.CommandNotFoundException]) {
             $candidateCommand = [string]$failure.Exception.CommandName
             if ($candidateCommand -match '^[A-Za-z][A-Za-z0-9-]{0,63}$') { $failureCommand = $candidateCommand }
@@ -1937,7 +1945,7 @@ exit ([int]$operatorExitCode)
             if ($frames.Count -gt 0) { $failureLine = $frames[$frames.Count - 1].Groups[1].Value }
         }
     } catch {}
-    Write-Output ('idle-preflight-fixture: failure type=' + $failureType + ' source=' + $failureSource + ' command=' + $failureCommand + ' line=' + $failureLine)
+    Write-Output ('idle-preflight-fixture: failure type=' + $failureType + ' source=' + $failureSource + ' command=' + $failureCommand + ' line=' + $failureLine + ' stack=' + $failureStack)
     throw
 } finally {
     try {
