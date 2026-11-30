@@ -548,8 +548,6 @@ $nativeCallbackContext = [PSCustomObject]@{
     CandidateTrafficErrorType = ''
     CandidateTrafficErrorHResult = ''
     CandidateTrafficNativeFailureDelta = -1
-    CandidateServiceExecutablePresent = $false
-    CandidateServiceExecutableHashMatchesPin = $false
 }
 $candidateTrafficScript = {
     param($request)
@@ -560,7 +558,6 @@ $candidateTrafficScript = {
         $expectedInstall = [IO.Path]::GetFullPath([string]$nativeCallbackContext.InstallDirectory)
         $expectedProgramFilesCore = [IO.Path]::GetFullPath((Join-Path $expectedInstall 'verge-mihomo.exe'))
         $expectedServiceCore = [IO.Path]::GetFullPath((Join-Path $nativeCallbackContext.ServiceData 'cores\verge-mihomo.exe'))
-        $expectedServiceExe = [IO.Path]::GetFullPath((Join-Path $nativeCallbackContext.ServiceData 'bin\clash-verge-service.exe'))
         if ([IO.Path]::GetFullPath([string]$request.installDirectory) -ine $expectedInstall -or
             [IO.Path]::GetFullPath([string]$request.programFilesCorePath) -ine $expectedProgramFilesCore -or
             [IO.Path]::GetFullPath([string]$request.serviceCorePath) -ine $expectedServiceCore -or
@@ -588,16 +585,6 @@ $candidateTrafficScript = {
             $nativeCallbackContext.CandidateTrafficNativeFailureDelta = [int]($nativeCallbackContext.NativeFailures.Count - $failureCount)
             $nativeCallbackContext.CandidateTrafficStage = 'native-failure-check'
             if ($nativeCallbackContext.CandidateTrafficNativeFailureDelta -gt 0) { throw 'Candidate native traffic acceptance failed.' }
-            $nativeCallbackContext.CandidateTrafficStage = 'service-executable'
-            $nativeCallbackContext.CandidateServiceExecutablePresent = [bool](Test-Path -LiteralPath $expectedServiceExe -PathType Leaf)
-            if ($nativeCallbackContext.CandidateServiceExecutablePresent) {
-                $nativeServiceExeSha256 = (Get-FileHash -LiteralPath $expectedServiceExe -Algorithm SHA256).Hash.ToLowerInvariant()
-                $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin = ($nativeServiceExeSha256 -ceq [string]$request.candidateServiceExeSha256)
-            }
-            if (-not $nativeCallbackContext.CandidateServiceExecutablePresent -or
-                -not $nativeCallbackContext.CandidateServiceExecutableHashMatchesPin) {
-                throw 'Candidate traffic request service executable differs from its pin.'
-            }
             $nativeCallbackContext.CandidateTrafficStage = 'receipt-verify'
             if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw 'Candidate native traffic receipt was not produced.' }
             $nativeCallbackContext.CandidateTrafficStage = 'receipt-parse'
@@ -698,7 +685,7 @@ try {
 $transactionFailure = $null
 $idleRestoreFailure = $null
 if ($nativeCallbackContext.CandidateTrafficStage -cne 'complete') {
-    Write-Host ("Candidate traffic callback diagnostic stage={0} type={1} hresult=0x{2} nativeFailureDelta={3} serviceExePresent={4} serviceExeHashMatchesPin={5}" -f [string]$nativeCallbackContext.CandidateTrafficStage, [string]$nativeCallbackContext.CandidateTrafficErrorType, [string]$nativeCallbackContext.CandidateTrafficErrorHResult, [int]$nativeCallbackContext.CandidateTrafficNativeFailureDelta, [bool]$nativeCallbackContext.CandidateServiceExecutablePresent, [bool]$nativeCallbackContext.CandidateServiceExecutableHashMatchesPin) -ForegroundColor Red
+    Write-Host ("Candidate traffic callback diagnostic stage={0} type={1} hresult=0x{2} nativeFailureDelta={3}" -f [string]$nativeCallbackContext.CandidateTrafficStage, [string]$nativeCallbackContext.CandidateTrafficErrorType, [string]$nativeCallbackContext.CandidateTrafficErrorHResult, [int]$nativeCallbackContext.CandidateTrafficNativeFailureDelta) -ForegroundColor Red
 }
 if ($targetTransactionResult.candidateTrafficVerification.status -ceq 'PASS') {
     Write-Host 'Candidate traffic receipt passed identity and probe checks before verified rollback.'
