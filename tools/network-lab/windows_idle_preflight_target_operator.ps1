@@ -395,10 +395,12 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
         actionErrorType = $targetTransactionResult.actionErrorType
         actionFailurePhase = $targetTransactionResult.actionFailurePhase
         actionFailureLocation = $targetTransactionResult.actionFailureLocation
+        actionFailureFrames = $targetTransactionResult.actionFailureFrames
         restoreErrorType = $targetTransactionResult.restoreErrorType
         restoreFailurePhase = $targetTransactionResult.restoreFailurePhase
         restoreFailureSummary = $targetTransactionResult.restoreFailureSummary
         restoreFailureLocation = $targetTransactionResult.restoreFailureLocation
+        restoreFailureFrames = $targetTransactionResult.restoreFailureFrames
         candidateTrafficVerification = $trafficSummary.value
     }
     } finally {

@@ -1469,6 +1469,7 @@ exit ([int]$operatorExitCode)
         $actionFailure.actionFailurePhase -ceq 'action' -and
         $actionFailure.actionFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         @($actionFailure.actionFailureFrames).Count -gt 0 -and
+        @($actionFailure.actionFailureFrames | Where-Object { $_ -match '@test_windows_idle_preflight\.ps1:' }).Count -gt 0 -and
         @($actionFailure.actionFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0 -and
         $actionFailure.restoreErrorType -ceq $null -and
         $script:preflightHandoffRestoreCalls -eq 3 -and
@@ -1550,6 +1551,7 @@ exit ([int]$operatorExitCode)
         $script:preflightHandoffActionCalls -eq 5 -and
         $restoreFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         @($restoreFailure.restoreFailureFrames).Count -gt 0 -and
+        @($restoreFailure.restoreFailureFrames | Where-Object { $_ -match '@test_windows_idle_preflight\.ps1:' }).Count -gt 0 -and
         @($restoreFailure.restoreFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0 -and
         $script:preflightHandoffCandidateChecks -eq 2 -and
         $script:preflightHandoffRestoreCalls -eq 5 -and
@@ -1579,6 +1581,7 @@ exit ([int]$operatorExitCode)
         $null -eq $verifyFailure.restoreFailureSummary -and
         $verifyFailure.restoreFailureLocation -match '^[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' -and
         @($verifyFailure.restoreFailureFrames).Count -gt 0 -and
+        @($verifyFailure.restoreFailureFrames | Where-Object { $_ -match '@test_windows_idle_preflight\.ps1:' }).Count -gt 0 -and
         @($verifyFailure.restoreFailureFrames | Where-Object { $_ -notmatch '^(?:<ScriptBlock>|[A-Za-z][A-Za-z0-9_.-]{0,127})@(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1:[1-9]\d*$' }).Count -eq 0
     ) 'A failed final-state verification was not reported as a verify-phase RESTORE_FAILED.'
     Assert-PreflightTestSnapshot $handoffSnapshot $handoffTargets
