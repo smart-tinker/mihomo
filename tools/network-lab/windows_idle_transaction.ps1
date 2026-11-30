@@ -20,9 +20,12 @@ function Invoke-CvrIdleCallback {
     $variables = [Collections.Generic.List[System.Management.Automation.PSVariable]]::new()
     $variables.Add([System.Management.Automation.PSVariable]::new('CvrIdleCallback', $Callback))
     $variables.Add([System.Management.Automation.PSVariable]::new('CvrIdleCallbackArguments', $Arguments))
+    $callbackVariables = [Collections.Generic.List[System.Management.Automation.PSVariable]]::new()
+    $variables.Add([System.Management.Automation.PSVariable]::new('CvrIdleCallbackFunctionContext', $FunctionContext))
+    $variables.Add([System.Management.Automation.PSVariable]::new('CvrIdleCallbackVariables', $callbackVariables))
     $invokeCallback = {
         try {
-            $output = @(& $CvrIdleCallback @CvrIdleCallbackArguments)
+            $output = @($CvrIdleCallback.InvokeWithContext($CvrIdleCallbackFunctionContext, $CvrIdleCallbackVariables, $CvrIdleCallbackArguments))
             [PSCustomObject]@{ Succeeded = $true; Output = $output; Failure = $null }
         } catch {
             [PSCustomObject]@{ Succeeded = $false; Output = @(); Failure = $_ }
