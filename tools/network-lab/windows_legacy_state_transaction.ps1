@@ -201,31 +201,49 @@ function Restore-CvrLegacyState {
     }
 
     $failures = [Collections.Generic.List[string]]::new()
-    foreach ($entry in $State.files) {
+    for ($fileIndex = 0; $fileIndex -lt $State.files.Count; $fileIndex++) {
+        $entry = $State.files[$fileIndex]
+        $failureStage = 'path-check'
         try {
             $path = [IO.Path]::GetFullPath([string]$entry.path)
             $null = Assert-CvrLegacyStatePath -Path $path
             if (-not $entry.present) {
+                $failureStage = 'delete-check'
                 if (Test-Path -LiteralPath $path -ErrorAction Stop) {
                     $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
                     if ($item.PSIsContainer) { throw 'target is not a file' }
                     $null = Assert-CvrLegacyStatePath -Path $path
+                    $failureStage = 'delete-file'
                     Remove-Item -LiteralPath $path -Force -ErrorAction Stop
                 }
-                continue
-            }
-            $bytes = [Convert]::FromBase64String([string]$entry.bytes)
-            if ($bytes.Length -gt 262144) { throw 'preimage too large' }
-            $acl = [Security.AccessControl.FileSecurity]::new()
-            $acl.SetSecurityDescriptorSddlForm([string]$entry.sddl)
-            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
-            $null = Assert-CvrLegacyStatePath -Path $path
-            [IO.File]::WriteAllBytes($path, $bytes)
-            if ((Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl -cne [string]$entry.sddl) {
-                Set-Acl -LiteralPath $path -AclObject $acl -ErrorAction Stop
+            } else {
+                $failureStage = 'preimage-bytes'
+                $bytes = [Convert]::FromBase64String([string]$entry.bytes)
+                if ($bytes.Length -gt 262144) { throw 'preimage too large' }
+                $acl = [Security.AccessControl.FileSecurity]::new()
+                $failureStage = 'acl-descriptor'
+                $acl.SetSecurityDescriptorSddlForm([string]$entry.sddl)
+                $failureStage = 'parent-directory'
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+                $null = Assert-CvrLegacyStatePath -Path $path
+                $failureStage = 'file-write'
+                [IO.File]::WriteAllBytes($path, $bytes)
+                $failureStage = 'acl-read'
+                if ((Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl -cne [string]$entry.sddl) {
+                    $failureStage = 'acl-write'
+                    Set-Acl -LiteralPath $path -AclObject $acl -ErrorAction Stop
+                }
+                $failureStage = 'acl-verify'
+                if ((Get-Acl -LiteralPath $path -ErrorAction Stop).Sddl -cne [string]$entry.sddl) {
+                    throw 'ACL verification'
+                }
             }
         } catch {
-            $failures.Add('window-state preimage restore failed')
+            $failure = $_.Exception.GetBaseException()
+            $failureType = [string]$failure.GetType().Name
+            if ($failureType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $failureType = 'Exception' }
+            $failureHresult = '0x{0:X8}' -f ([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$failure.HResult), 0))
+            $failures.Add(('window-state[{0}]:{1}:{2}:{3}' -f $fileIndex, $failureStage, $failureType, $failureHresult))
         }
     }
     foreach ($entry in $State.registry) {
@@ -242,7 +260,6 @@ function Restore-CvrLegacyState {
     if ($failures.Count) { throw "CVR preimage rollback was incomplete: $($failures -join '; ')." }
     Assert-CvrLegacyState -Expected $State -Phase 'preimage restore'
 }
-
 function New-CvrSyntheticLegacyPreimage {
     $baseline = Get-CvrLegacyState
     if (@($baseline.files | Where-Object { $_.present }).Count -or @($baseline.registry | Where-Object { $_.present }).Count) {
