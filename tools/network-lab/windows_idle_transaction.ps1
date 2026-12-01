@@ -96,6 +96,30 @@ function Invoke-CvrIdleCallback {
         }
         # Emit only allowlisted callback metadata; never replace the original failure.
         try {
+            $specificErrorClass = 'other'
+            $fallbackErrorClass = 'other'
+            foreach ($errorRecord in $callbackErrorRecords) {
+                $errorIdToken = [regex]::Match([string]$errorRecord.FullyQualifiedErrorId, '^[A-Za-z][A-Za-z0-9_.-]{0,63}').Value
+                switch -Exact ($errorIdToken) {
+                    'CommandNotFoundException' { $specificErrorClass = 'command-not-found' }
+                    'ParameterBindingException' { $specificErrorClass = 'parameter-binding' }
+                    'ParameterBindingValidationException' { $specificErrorClass = 'parameter-binding' }
+                    'ParameterArgumentValidationError' { $specificErrorClass = 'parameter-binding' }
+                    'InvokeMethodOnNull' { $specificErrorClass = 'invoke-null' }
+                    'PropertyNotFoundStrict' { $specificErrorClass = 'property-not-found' }
+                    'MethodNotFound' { $specificErrorClass = 'method-not-found' }
+                    'PathNotFound' { $specificErrorClass = 'item-not-found' }
+                    'ItemNotFoundException' { $specificErrorClass = 'item-not-found' }
+                    'UnauthorizedAccessException' { $specificErrorClass = 'access-denied' }
+                    'InvalidOperationException' { $specificErrorClass = 'invalid-operation' }
+                    'RuntimeException' { if ($fallbackErrorClass -ceq 'other') { $fallbackErrorClass = 'runtime' } }
+                    'MethodInvocationException' { if ($fallbackErrorClass -ceq 'other') { $fallbackErrorClass = 'invocation' } }
+                }
+                if ($specificErrorClass -cne 'other') { break }
+            }
+            if ($specificErrorClass -ceq 'other' -and $fallbackErrorClass -cne 'other') {
+                $specificErrorClass = $fallbackErrorClass
+            }
             $diagnosticType = [string]$callbackException.GetType().Name
             if ($diagnosticType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $diagnosticType = 'Unknown' }
             $diagnosticLocation = 'unknown'
@@ -104,7 +128,7 @@ function Invoke-CvrIdleCallback {
             }
             $diagnosticFrames = $callbackFrames.ToArray() -join ','
             $diagnosticHresult = '0x{0}' -f ([int]$callbackException.HResult).ToString('X8')
-            Write-Host ('Idle callback diagnostic type={0} hresult={1} location={2} frames={3}' -f $diagnosticType, $diagnosticHresult, $diagnosticLocation, $diagnosticFrames)
+            Write-Host ('Idle callback diagnostic errorClass={0} type={1} hresult={2} location={3} frames={4}' -f $specificErrorClass, $diagnosticType, $diagnosticHresult, $diagnosticLocation, $diagnosticFrames)
         } catch { }
         # InvokeWithContext wraps callback exceptions; preserve the callback error.
         if ($failure.Exception -is [System.Management.Automation.MethodInvocationException] -and $failure.Exception.InnerException) {
