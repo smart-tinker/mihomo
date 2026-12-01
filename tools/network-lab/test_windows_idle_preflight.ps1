@@ -465,6 +465,9 @@ try {
 $safeLegacyError = 'CVR preimage rollback was incomplete: window-state[0]:acl-descriptor:ArgumentException:0x80070057; window-state[1]:acl-descriptor:IOException:0x80070020.'
 $legacyDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $safeLegacyError
 Assert-PreflightTest ($legacyDetails -ceq 'window-state[0]:acl-descriptor:ArgumentException:0x80070057; window-state[1]:acl-descriptor:IOException:0x80070020') 'Legacy restore parser must preserve only allowlisted stage, type, and HRESULT fields.'
+$mixedSafeLegacyError = 'CVR preimage rollback was incomplete: window-state[0]:acl-descriptor:ArgumentException:0x80070057; window-state[1]:acl-descriptor:IOException:0x80070020; run-value[2]:registry-write:UnauthorizedAccessException:0x80070005.'
+$mixedLegacyDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $mixedSafeLegacyError
+Assert-PreflightTest ($mixedLegacyDetails -ceq 'window-state[0]:acl-descriptor:ArgumentException:0x80070057; window-state[1]:acl-descriptor:IOException:0x80070020; run-value[2]:registry-write:UnauthorizedAccessException:0x80070005') 'Legacy restore parser must preserve allowlisted Run-value failure type and HRESULT without target data.'
 $unsafeLegacyDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message ($safeLegacyError + ' C:\runner\private\fixture')
 Assert-PreflightTest ($null -eq $unsafeLegacyDetails) 'Legacy restore parser must reject unclassified target data.'
 
