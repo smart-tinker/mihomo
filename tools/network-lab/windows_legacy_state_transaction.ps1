@@ -199,7 +199,15 @@ function Restore-CvrLegacyState {
     for ($index = 0; $index -lt $expectedPaths.Count; $index++) {
         $path = [IO.Path]::GetFullPath([string]$State.files[$index].path)
         if ($path -ine $expectedPaths[$index]) { throw 'CVR window-state rollback paths are invalid.' }
-        $null = Assert-CvrLegacyStatePath -Path $path
+        try {
+            $null = Assert-CvrLegacyStatePath -Path $path
+        } catch {
+            $failure = $_.Exception.GetBaseException()
+            $failureType = [string]$failure.GetType().Name
+            if ($failureType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $failureType = 'Exception' }
+            $failureHresult = '0x{0:X8}' -f ([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$failure.HResult), 0))
+            throw ('CVR preimage rollback was incomplete: window-state[{0}]:path-check:{1}:{2}.' -f $index, $failureType, $failureHresult)
+        }
     }
 
     $failures = [Collections.Generic.List[string]]::new()
