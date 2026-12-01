@@ -100,6 +100,46 @@ function Assert-CvrIdleCandidateTrafficVerification {
     }
 }
 
+function Get-CvrIdleRestoreDiagnosticSummary {
+    [CmdletBinding()]
+    param([AllowEmptyCollection()][string[]]$Errors = @())
+
+    $allowedStages = @(
+        'installer',
+        'gui-preimage',
+        'service-exe-preimage',
+        'core-pair-preimage',
+        'legacy-preimage',
+        'gui-final',
+        'service-exe-final',
+        'core-pair-final',
+        'legacy-final',
+        'idle-service-precondition',
+        'idle-service-final',
+        'core-pair-verify',
+        'legacy-verify',
+        'file-preimage-verify',
+        'idle-baseline-verify',
+        'recovery-verification'
+    )
+    $safeErrors = [Collections.Generic.List[string]]::new()
+    foreach ($errorEntry in @($Errors)) {
+        $candidate = [string]$errorEntry
+        $helperExit = [regex]::Match($candidate, '^idle-service-final:helper-exit=(-?[0-9]{1,10})$')
+        if ($helperExit.Success) {
+            $safeErrors.Add(('idle-service-final:helper-exit={0}' -f $helperExit.Groups[1].Value))
+            continue
+        }
+        $parsed = [regex]::Match($candidate, '^(?<stage>[a-z][a-z0-9-]{0,63}):(?<type>[A-Za-z][A-Za-z0-9_.-]{0,79})$')
+        if ($parsed.Success -and $allowedStages -ccontains $parsed.Groups['stage'].Value) {
+            $safeErrors.Add(('{0}:{1}' -f $parsed.Groups['stage'].Value, $parsed.Groups['type'].Value))
+        } else {
+            $safeErrors.Add('unclassified')
+        }
+    }
+    return [string]::Join(',', $safeErrors.ToArray())
+}
+
 function Invoke-CvrIdleStoppedMutation {
     param(
         [Parameter(Mandatory)][scriptblock]$StopScript,
@@ -430,7 +470,15 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                     try {
                         $progressState.RestoreStep = 'restore-idle-service'
                         $null = Install-CvrIdleService -Version '2.5.8' -InstallDirectory $installDirectory -ProgramFilesEntry $capture.corePair.programFiles -CoreEntry $capture.corePair.service -CoreShouldBeRunning $false
-                    } catch { $restoreErrors.Add('idle-service-final:' + $_.Exception.GetBaseException().GetType().Name) }
+                    } catch {
+                        $idleServiceError = $_.Exception.GetBaseException()
+                        $helperExit = [regex]::Match([string]$idleServiceError.Message, '^Pinned CVR 2\.5\.8 idle-service helper exited (-?[0-9]{1,10})\.$')
+                        if ($helperExit.Success) {
+                            $restoreErrors.Add(('idle-service-final:helper-exit={0}' -f $helperExit.Groups[1].Value))
+                        } else {
+                            $restoreErrors.Add('idle-service-final:' + $idleServiceError.GetType().Name)
+                        }
+                    }
                 }
 
                 try { $null = Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'final idle rollback' } catch { $restoreErrors.Add('core-pair-verify:' + $_.Exception.GetBaseException().GetType().Name) }
@@ -443,7 +491,11 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                     $null = Assert-CvrIdleBaseline @restored
                 } catch { $restoreErrors.Add('idle-baseline-verify:' + $_.Exception.GetBaseException().GetType().Name) }
                 if ($restoreState.recoveryVerificationErrorType) { $restoreErrors.Add('recovery-verification:' + $restoreState.recoveryVerificationErrorType) }
-                if ($restoreErrors.Count) { throw ('RestoreVerificationFailure:' + ($restoreErrors -join ',')) }
+                if ($restoreErrors.Count) {
+                    $restoreDiagnostic = Get-CvrIdleRestoreDiagnosticSummary -Errors $restoreErrors.ToArray()
+                    Write-Host ("Idle restore diagnostic stage=final-restore errorCount={0} failures={1}" -f $restoreErrors.Count, $restoreDiagnostic) -ForegroundColor Red
+                    throw ('RestoreVerificationFailure:' + ($restoreErrors -join ','))
+                }
                 return $restored
             }.GetNewClosure()
             return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore -CallbackFunctions $callbackFunctions
