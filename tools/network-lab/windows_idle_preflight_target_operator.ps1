@@ -144,7 +144,8 @@ function Invoke-CvrIdleStoppedMutation {
     param(
         [Parameter(Mandatory)][scriptblock]$StopScript,
         [Parameter(Mandatory)][scriptblock]$MutationScript,
-        [System.Collections.IDictionary]$CallbackFunctions
+        [System.Collections.IDictionary]$CallbackFunctions,
+        [object[]]$MutationArguments = @()
     )
     if ($null -eq $CallbackFunctions) { $CallbackFunctions = Get-CvrIdleCallbackFunctionContext }
     try { $null = Invoke-CvrIdleCallback -Callback $StopScript -FunctionContext $CallbackFunctions } catch {
@@ -152,7 +153,7 @@ function Invoke-CvrIdleStoppedMutation {
         Write-Host ("Idle stopped mutation proof failed type={0} hresult=0x{1}" -f $stopError.GetType().Name,([int]$stopError.HResult).ToString('X8')) -ForegroundColor Red
         throw [System.InvalidOperationException]::new('Rollback stopped-state proof failed.')
     }
-    Invoke-CvrIdleCallback -Callback $MutationScript -FunctionContext $CallbackFunctions
+    Invoke-CvrIdleCallback -Callback $MutationScript -FunctionContext $CallbackFunctions -Arguments $MutationArguments
 }
 
 function Invoke-CvrIdlePreflightTargetAcceptance {
@@ -403,20 +404,22 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
 
             $progressState.RestoreStep = 'restore-stop-before-installer'
             $installRestore = {
+                param($restoreProgressState)
                 try {
-                    $progressState.RestoreStep = 'restore-install-2-5-8'
+                    $restoreProgressState.RestoreStep = 'restore-install-2-5-8'
                     $installRecovered = Invoke-CvrInstaller -Version '2.5.8' -Arguments @('/S','/P','/UPDATE','/NS') -PreserveCorePair
                     if ([IO.Path]::GetFullPath($installRecovered) -ine $installDirectory) { throw 'install-directory' }
                 } catch { $restoreErrors.Add('installer:' + $_.Exception.GetBaseException().GetType().Name) }
             }.GetNewClosure()
-            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $installRestore -CallbackFunctions $callbackFunctions
+            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $installRestore -CallbackFunctions $callbackFunctions -MutationArguments @($progressState)
 
             $progressState.RestoreStep = 'restore-stop-before-preimages'
             $preimageRestore = {
+                param($restoreProgressState)
                 Write-Host 'Idle preimage callback entered.'
                 try {
                     Write-Host 'Idle preimage stage=restore-preimage-gui-file'
-                $progressState.RestoreStep = 'restore-preimage-gui-file'
+                $restoreProgressState.RestoreStep = 'restore-preimage-gui-file'
                 Write-Host 'Idle preimage marker-set=restore-preimage-gui-file'
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui -Role 'gui' -ExpectedPath ([string]$capture.pinnedFiles.gui258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$context.ExpectedPins.gui258)
                     Write-Host 'Idle preimage result=restore-preimage-gui-file status=success'
@@ -427,7 +430,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 }
                 try {
                     Write-Host 'Idle preimage stage=restore-preimage-service-exe-file'
-                $progressState.RestoreStep = 'restore-preimage-service-exe-file'
+                $restoreProgressState.RestoreStep = 'restore-preimage-service-exe-file'
                 Write-Host 'Idle preimage marker-set=restore-preimage-service-exe-file'
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe -Role 'service-exe' -ExpectedPath ([string]$capture.pinnedFiles.serviceExe258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $expectedServiceExecutableDirectory -ExpectedSha256 ([string]$context.ExpectedPins.serviceExe258)
                     Write-Host 'Idle preimage result=restore-preimage-service-exe-file status=success'
@@ -437,7 +440,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                     $restoreErrors.Add('service-exe-preimage:' + $preimageError.GetType().Name)
                 }
                 Write-Host 'Idle preimage stage=restore-preimage-core-pair'
-                $progressState.RestoreStep = 'restore-preimage-core-pair'
+                $restoreProgressState.RestoreStep = 'restore-preimage-core-pair'
                 Write-Host 'Idle preimage marker-set=restore-preimage-core-pair'
                 try {
                     $null = Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion '2.5.8'
@@ -448,7 +451,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                     $restoreErrors.Add('core-pair-preimage:' + $preimageError.GetType().Name)
                 }
                 Write-Host 'Idle preimage stage=restore-preimage-legacy-state'
-                $progressState.RestoreStep = 'restore-preimage-legacy-state'
+                $restoreProgressState.RestoreStep = 'restore-preimage-legacy-state'
                 Write-Host 'Idle preimage marker-set=restore-preimage-legacy-state'
                 try {
                     $null = Restore-CvrLegacyState -State $capture.legacyState
@@ -462,23 +465,23 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 if ($restoreErrors.Count -eq 0) {
                     try {
                         Write-Host 'Idle preimage stage=restore-preimage-core-pair-verify'
-                $progressState.RestoreStep = 'restore-preimage-core-pair-verify'
+                $restoreProgressState.RestoreStep = 'restore-preimage-core-pair-verify'
                         $null = Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'before native 2.5.8 rollback acceptance'
                         Write-Host 'Idle preimage stage=restore-preimage-legacy-verify'
-                $progressState.RestoreStep = 'restore-preimage-legacy-verify'
+                $restoreProgressState.RestoreStep = 'restore-preimage-legacy-verify'
                         $null = Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'before native 2.5.8 rollback acceptance'
                         Write-Host 'Idle preimage stage=restore-preimage-file-verify'
-                $progressState.RestoreStep = 'restore-preimage-file-verify'
+                $restoreProgressState.RestoreStep = 'restore-preimage-file-verify'
                         $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins -ExpectedLocalRoot $localRoot
                         Write-Host 'Idle preimage stage=restore-preimage-service-verify'
-                $progressState.RestoreStep = 'restore-preimage-service-verify'
+                $restoreProgressState.RestoreStep = 'restore-preimage-service-verify'
                         $null = Assert-NoService
                         Write-Host 'Idle preimage stage=restore-preimage-process-verify'
-                $progressState.RestoreStep = 'restore-preimage-process-verify'
+                $restoreProgressState.RestoreStep = 'restore-preimage-process-verify'
                         $null = Assert-NoCvrProcesses
-                        $progressState.RestoreStep = 'restore-2-5-8-recovery-acceptance'
+                        $restoreProgressState.RestoreStep = 'restore-2-5-8-recovery-acceptance'
                         Write-Host 'Idle preimage stage=restore-preimage-recovery-acceptance'
-                $progressState.RestoreStep = 'restore-preimage-recovery-acceptance'
+                $restoreProgressState.RestoreStep = 'restore-preimage-recovery-acceptance'
                         $recoveryRequest = [PSCustomObject]@{
                             installDirectory = [string]$installDirectory
                             expectedProgramFilesCoreSha256 = [string]$capture.corePair.programFiles.sha256
@@ -492,23 +495,24 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                     $restoreState.recoveryVerificationErrorType = 'PreimageRestoreIncomplete'
                 }
             }.GetNewClosure()
-            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions
+            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions -MutationArguments @($progressState)
 
             $progressState.RestoreStep = 'restore-stop-before-final-preimages'
             $finalRestore = {
-                $progressState.RestoreStep = 'restore-final-gui-preimage'
+                param($restoreProgressState)
+                $restoreProgressState.RestoreStep = 'restore-final-gui-preimage'
                 try {
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui -Role 'gui' -ExpectedPath ([string]$capture.pinnedFiles.gui258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$context.ExpectedPins.gui258)
                 } catch { $restoreErrors.Add('gui-final:' + $_.Exception.GetBaseException().GetType().Name) }
-                $progressState.RestoreStep = 'restore-final-service-exe-preimage'
+                $restoreProgressState.RestoreStep = 'restore-final-service-exe-preimage'
                 try {
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe -Role 'service-exe' -ExpectedPath ([string]$capture.pinnedFiles.serviceExe258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $expectedServiceExecutableDirectory -ExpectedSha256 ([string]$context.ExpectedPins.serviceExe258)
                 } catch { $restoreErrors.Add('service-exe-final:' + $_.Exception.GetBaseException().GetType().Name) }
-                $progressState.RestoreStep = 'restore-final-core-pair-preimage'
+                $restoreProgressState.RestoreStep = 'restore-final-core-pair-preimage'
                 try { $null = Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion '2.5.8' } catch { $restoreErrors.Add('core-pair-final:' + $_.Exception.GetBaseException().GetType().Name) }
-                $progressState.RestoreStep = 'restore-final-legacy-preimage'
+                $restoreProgressState.RestoreStep = 'restore-final-legacy-preimage'
                 try { $null = Restore-CvrLegacyState -State $capture.legacyState } catch { $restoreErrors.Add('legacy-final:' + $_.Exception.GetBaseException().GetType().Name) }
-                $progressState.RestoreStep = 'restore-final-service-precondition'
+                $restoreProgressState.RestoreStep = 'restore-final-service-precondition'
                 $serviceRestoreReady = $true
                 try {
                     $verifiedDirectory = Get-InstalledCvrDirectory -ExpectedVersion '2.5.8'
@@ -522,7 +526,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 }
                 if ($serviceRestoreReady) {
                     try {
-                        $progressState.RestoreStep = 'restore-idle-service'
+                        $restoreProgressState.RestoreStep = 'restore-idle-service'
                         $null = Install-CvrIdleService -Version '2.5.8' -InstallDirectory $installDirectory -ProgramFilesEntry $capture.corePair.programFiles -CoreEntry $capture.corePair.service -CoreShouldBeRunning $false
                     } catch {
                         $idleServiceError = $_.Exception.GetBaseException()
@@ -535,29 +539,29 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                     }
                 }
 
-                $progressState.RestoreStep = 'restore-final-core-pair-verify'
+                $restoreProgressState.RestoreStep = 'restore-final-core-pair-verify'
                 try { $null = Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'final idle rollback' } catch { $restoreErrors.Add('core-pair-verify:' + $_.Exception.GetBaseException().GetType().Name) }
-                $progressState.RestoreStep = 'restore-final-legacy-verify'
+                $restoreProgressState.RestoreStep = 'restore-final-legacy-verify'
                 try { $null = Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'final idle rollback' } catch { $restoreErrors.Add('legacy-verify:' + $_.Exception.GetBaseException().GetType().Name) }
-                $progressState.RestoreStep = 'restore-final-file-preimage-verify'
+                $restoreProgressState.RestoreStep = 'restore-final-file-preimage-verify'
                 try { $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins -ExpectedLocalRoot $localRoot } catch { $restoreErrors.Add('file-preimage-verify:' + $_.Exception.GetBaseException().GetType().Name) }
-                $progressState.RestoreStep = 'restore-final-idle-baseline-verify'
+                $restoreProgressState.RestoreStep = 'restore-final-idle-baseline-verify'
                 $restored = $null
                 try {
                     $restored = Get-CvrIdleBaselineObservation -Version '2.5.8' -InstallDirectory $installDirectory -CoreShouldBeRunning $false -ExpectedProgramFilesCoreSha256 $capture.corePair.programFiles.sha256 -ExpectedServiceCoreSha256 $capture.corePair.service.sha256
                     $null = Assert-CvrIdleBaseline @restored
                 } catch { $restoreErrors.Add('idle-baseline-verify:' + $_.Exception.GetBaseException().GetType().Name) }
                 if ($restoreState.recoveryVerificationErrorType) { $restoreErrors.Add('recovery-verification:' + $restoreState.recoveryVerificationErrorType) }
-                $progressState.RestoreStep = 'restore-final-error-summary'
+                $restoreProgressState.RestoreStep = 'restore-final-error-summary'
                 if ($restoreErrors.Count) {
                     $restoreDiagnostic = Get-CvrIdleRestoreDiagnosticSummary -Errors $restoreErrors.ToArray()
                     Write-Host ("Idle restore diagnostic stage=final-restore errorCount={0} failures={1}" -f $restoreErrors.Count, $restoreDiagnostic) -ForegroundColor Red
                     throw ('RestoreVerificationFailure:' + ($restoreErrors -join ','))
                 }
-                $progressState.RestoreStep = 'restore-final-return'
+                $restoreProgressState.RestoreStep = 'restore-final-return'
                 return $restored
             }.GetNewClosure()
-            return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore -CallbackFunctions $callbackFunctions
+            return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore -CallbackFunctions $callbackFunctions -MutationArguments @($progressState)
         }.GetNewClosure()
         VerifyScript = {
             param($context,$restored,$actionResult)

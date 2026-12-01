@@ -1588,15 +1588,17 @@ exit ([int]$operatorExitCode)
         $progressState = [ordered]@{ ActionStep = 'not-started'; RestoreStep = 'not-started' }
         $callbackFunctions = Get-CvrIdleCallbackFunctionContext
         $callback = {
+            param($restoreProgressState)
             $preimageRestore = {
+                param($mutationProgressState)
                 Write-Host 'Synthetic preimage stage=restore-preimage-gui-file'
-                $progressState.RestoreStep = 'restore-preimage-gui-file'
+                $mutationProgressState.RestoreStep = 'restore-preimage-gui-file'
                 Write-Host 'Synthetic preimage marker-set=restore-preimage-gui-file'
             }.GetNewClosure()
             $stopScript = { return [bool]$true }.GetNewClosure()
-            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions
+            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions -MutationArguments @($restoreProgressState)
         }.GetNewClosure()
-        $null = Invoke-CvrIdleCallback -Callback $callback -FunctionContext $callbackFunctions
+        $null = Invoke-CvrIdleCallback -Callback $callback -FunctionContext $callbackFunctions -Arguments @($progressState)
         return [string]$progressState.RestoreStep
     }
     $nestedProgressState = Invoke-CvrIdleNestedProgressStateFixture
