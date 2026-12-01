@@ -417,19 +417,47 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 try {
                     Write-Host 'Idle preimage stage=restore-preimage-gui-file'
                 $progressState.RestoreStep = 'restore-preimage-gui-file'
+                Write-Host 'Idle preimage marker-set=restore-preimage-gui-file'
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui -Role 'gui' -ExpectedPath ([string]$capture.pinnedFiles.gui258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$context.ExpectedPins.gui258)
-                } catch { $restoreErrors.Add('gui-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
+                    Write-Host 'Idle preimage result=restore-preimage-gui-file status=success'
+                } catch {
+                    $preimageError = $_.Exception.GetBaseException()
+                    Write-Host ('Idle preimage result=restore-preimage-gui-file status=failure error_type={0} hresult=0x{1}' -f $preimageError.GetType().Name,([int]$preimageError.HResult).ToString('X8'))
+                    $restoreErrors.Add('gui-preimage:' + $preimageError.GetType().Name)
+                }
                 try {
                     Write-Host 'Idle preimage stage=restore-preimage-service-exe-file'
                 $progressState.RestoreStep = 'restore-preimage-service-exe-file'
+                Write-Host 'Idle preimage marker-set=restore-preimage-service-exe-file'
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe -Role 'service-exe' -ExpectedPath ([string]$capture.pinnedFiles.serviceExe258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $expectedServiceExecutableDirectory -ExpectedSha256 ([string]$context.ExpectedPins.serviceExe258)
-                } catch { $restoreErrors.Add('service-exe-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
+                    Write-Host 'Idle preimage result=restore-preimage-service-exe-file status=success'
+                } catch {
+                    $preimageError = $_.Exception.GetBaseException()
+                    Write-Host ('Idle preimage result=restore-preimage-service-exe-file status=failure error_type={0} hresult=0x{1}' -f $preimageError.GetType().Name,([int]$preimageError.HResult).ToString('X8'))
+                    $restoreErrors.Add('service-exe-preimage:' + $preimageError.GetType().Name)
+                }
                 Write-Host 'Idle preimage stage=restore-preimage-core-pair'
                 $progressState.RestoreStep = 'restore-preimage-core-pair'
-                try { $null = Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion '2.5.8' } catch { $restoreErrors.Add('core-pair-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
+                Write-Host 'Idle preimage marker-set=restore-preimage-core-pair'
+                try {
+                    $null = Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion '2.5.8'
+                    Write-Host 'Idle preimage result=restore-preimage-core-pair status=success'
+                } catch {
+                    $preimageError = $_.Exception.GetBaseException()
+                    Write-Host ('Idle preimage result=restore-preimage-core-pair status=failure error_type={0} hresult=0x{1}' -f $preimageError.GetType().Name,([int]$preimageError.HResult).ToString('X8'))
+                    $restoreErrors.Add('core-pair-preimage:' + $preimageError.GetType().Name)
+                }
                 Write-Host 'Idle preimage stage=restore-preimage-legacy-state'
                 $progressState.RestoreStep = 'restore-preimage-legacy-state'
-                try { $null = Restore-CvrLegacyState -State $capture.legacyState } catch { $restoreErrors.Add('legacy-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
+                Write-Host 'Idle preimage marker-set=restore-preimage-legacy-state'
+                try {
+                    $null = Restore-CvrLegacyState -State $capture.legacyState
+                    Write-Host 'Idle preimage result=restore-preimage-legacy-state status=success'
+                } catch {
+                    $preimageError = $_.Exception.GetBaseException()
+                    Write-Host ('Idle preimage result=restore-preimage-legacy-state status=failure error_type={0} hresult=0x{1}' -f $preimageError.GetType().Name,([int]$preimageError.HResult).ToString('X8'))
+                    $restoreErrors.Add('legacy-preimage:' + $preimageError.GetType().Name)
+                }
 
                 if ($restoreErrors.Count -eq 0) {
                     try {
