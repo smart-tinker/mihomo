@@ -1202,6 +1202,41 @@ exit ([int]$operatorExitCode)
         ExpectedPins = $expectedPins
     }
     $expectedOperatorInstallDirectory = [string]$operatorCaptureReceipt.rollbackState.installDirectory
+    $expectedOperatorLegacyState = $operatorCaptureReceipt.rollbackState.legacyState
+    $convertedLegacyStateProperty = $packagedRestoreContext.Capture.PSObject.Properties['legacyState']
+    $convertedLegacyState = if ($convertedLegacyStateProperty) { $convertedLegacyStateProperty.Value } else { $null }
+    $convertedLegacyStateMatches = $null -ne $expectedOperatorLegacyState -and $null -ne $convertedLegacyState
+    if ($convertedLegacyStateMatches) {
+        $expectedLegacyFiles = @($expectedOperatorLegacyState.files)
+        $convertedLegacyFiles = @($convertedLegacyState.files)
+        $expectedLegacyRegistry = @($expectedOperatorLegacyState.registry)
+        $convertedLegacyRegistry = @($convertedLegacyState.registry)
+        $convertedLegacyStateMatches = $expectedLegacyFiles.Count -eq $convertedLegacyFiles.Count -and
+            $expectedLegacyRegistry.Count -eq $convertedLegacyRegistry.Count
+        for ($index = 0; $convertedLegacyStateMatches -and $index -lt $expectedLegacyFiles.Count; $index++) {
+            $expectedFile = $expectedLegacyFiles[$index]
+            $convertedFile = $convertedLegacyFiles[$index]
+            if ([string]$expectedFile.path -cne [string]$convertedFile.path -or
+                [bool]$expectedFile.present -ne [bool]$convertedFile.present -or
+                [string]$expectedFile.bytes -cne [string]$convertedFile.bytes -or
+                [string]$expectedFile.sddl -cne [string]$convertedFile.sddl) {
+                $convertedLegacyStateMatches = $false
+            }
+        }
+        for ($index = 0; $convertedLegacyStateMatches -and $index -lt $expectedLegacyRegistry.Count; $index++) {
+            $expectedValue = $expectedLegacyRegistry[$index]
+            $convertedValue = $convertedLegacyRegistry[$index]
+            if ([string]$expectedValue.hive -cne [string]$convertedValue.hive -or
+                [string]$expectedValue.name -cne [string]$convertedValue.name -or
+                [bool]$expectedValue.present -ne [bool]$convertedValue.present -or
+                [string]$expectedValue.kind -cne [string]$convertedValue.kind -or
+                [string]$expectedValue.data -cne [string]$convertedValue.data) {
+                $convertedLegacyStateMatches = $false
+            }
+        }
+    }
+    Assert-PreflightTest $convertedLegacyStateMatches 'Transaction Capture conversion did not preserve the validated legacy preimage required by restore.'
+
     Assert-PreflightTest (
         -not [string]::IsNullOrWhiteSpace($expectedOperatorInstallDirectory) -and
         [string]$operatorCaptureReceipt.installDirectory -ieq $expectedOperatorInstallDirectory -and
