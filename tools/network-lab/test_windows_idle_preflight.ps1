@@ -361,6 +361,27 @@ try {
     New-PreflightTestDirectory (Join-Path $env:ProgramData 'clash-verge-service')
     New-PreflightTestDirectory $serviceExeDirectory
     $legacyFixture = New-CvrSyntheticLegacyPreimage
+
+    $legacyDiagnosticState = [PSCustomObject]@{
+        files = @($legacyFixture.state.files | ForEach-Object {
+            [PSCustomObject]@{ path=$_.path; present=$_.present; bytes=$_.bytes; sddl='invalid-sddl' }
+        })
+        registry = @($legacyFixture.state.registry)
+    }
+    $legacyDiagnosticMessage = $null
+    try { Restore-CvrLegacyState -State $legacyDiagnosticState }
+    catch { $legacyDiagnosticMessage = [string]$_.Exception.Message }
+    try {
+        $safeLegacyDiagnostic = '^CVR preimage rollback was incomplete: window-state\[0\]:acl-descriptor:[A-Za-z][A-Za-z0-9_.]{0,63}:0x[0-9A-F]{8}; window-state\[1\]:acl-descriptor:[A-Za-z][A-Za-z0-9_.]{0,63}:0x[0-9A-F]{8}\.$'
+        Assert-PreflightTest (
+            $legacyDiagnosticMessage -cmatch $safeLegacyDiagnostic -and
+            $legacyDiagnosticMessage -notmatch [regex]::Escape($fixtureRoot) -and
+            $legacyDiagnosticMessage -notmatch [regex]::Escape([string]$legacyFixture.fixtureId)
+        ) 'Legacy restore did not expose stage-specific diagnostics without target data.'
+    } finally {
+        Restore-CvrLegacyState -State $legacyFixture.state
+        Assert-CvrLegacyState -Expected $legacyFixture.state -Phase 'legacy restore diagnostic fixture cleanup'
+    }
     New-PreflightTestDirectory $packageRoot
     New-PreflightTestDirectory $toolsStageRoot
     New-PreflightTestDirectory $networkLabStageRoot
