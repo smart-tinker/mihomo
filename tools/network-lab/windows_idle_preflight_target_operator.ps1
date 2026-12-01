@@ -104,6 +104,28 @@ function Get-CvrIdleLegacyRestoreDiagnosticDetails {
     [CmdletBinding()]
     param([AllowNull()][string]$Message)
 
+    $stateMismatchPrefix = 'CVR legacy state mismatch: '
+    if (-not [string]::IsNullOrEmpty($Message) -and
+        $Message.StartsWith($stateMismatchPrefix, [StringComparison]::Ordinal) -and
+        $Message.EndsWith('.', [StringComparison]::Ordinal)) {
+        $payloadLength = $Message.Length - $stateMismatchPrefix.Length - 1
+        if ($payloadLength -le 0) { return $null }
+        $payload = $Message.Substring($stateMismatchPrefix.Length, $payloadLength)
+        $entries = @($payload -split '; ')
+        if ($entries.Count -lt 1 -or $entries.Count -gt 12) { return $null }
+        $safeEntries = [Collections.Generic.List[string]]::new()
+        $seenEntries = [Collections.Generic.List[string]]::new()
+        foreach ($entry in $entries) {
+            $fileMismatch = [regex]::Match([string]$entry, '^window-state\[(0|1)\]:(presence|content|acl)$')
+            $runMismatch = [regex]::Match([string]$entry, '^run-value\[(0|1|2|3)\]:(presence|kind|data)$')
+            if (-not $fileMismatch.Success -and -not $runMismatch.Success) { return $null }
+            if (@($seenEntries | Where-Object { $_ -ceq [string]$entry }).Count -gt 0) { return $null }
+            $seenEntries.Add([string]$entry)
+            $safeEntries.Add([string]$entry)
+        }
+        return [string]::Join('; ', $safeEntries.ToArray())
+    }
+
     $prefix = 'CVR preimage rollback was incomplete: '
     if ([string]::IsNullOrEmpty($Message) -or
         -not $Message.StartsWith($prefix, [StringComparison]::Ordinal) -or
@@ -566,7 +588,14 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 $restoreProgressState.RestoreStep = 'restore-final-core-pair-preimage'
                 try { $null = Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion '2.5.8' } catch { $restoreErrors.Add('core-pair-final:' + $_.Exception.GetBaseException().GetType().Name) }
                 $restoreProgressState.RestoreStep = 'restore-final-legacy-preimage'
-                try { $null = Restore-CvrLegacyState -State $capture.legacyState } catch { $restoreErrors.Add('legacy-final:' + $_.Exception.GetBaseException().GetType().Name) }
+                try { $null = Restore-CvrLegacyState -State $capture.legacyState } catch {
+                    $legacyFinalError = $_.Exception.GetBaseException()
+                    $restoreErrors.Add('legacy-final:' + $legacyFinalError.GetType().Name)
+                    $legacyFinalDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message ([string]$legacyFinalError.Message)
+                    if ($null -ne $legacyFinalDetails) {
+                        Write-Host ('Idle rollback diagnostic stage=restore-final-legacy-preimage details={0}' -f $legacyFinalDetails) -ForegroundColor Red
+                    }
+                }
                 $restoreProgressState.RestoreStep = 'restore-final-service-precondition'
                 $serviceRestoreReady = $true
                 try {
@@ -597,7 +626,14 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 $restoreProgressState.RestoreStep = 'restore-final-core-pair-verify'
                 try { $null = Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'final idle rollback' } catch { $restoreErrors.Add('core-pair-verify:' + $_.Exception.GetBaseException().GetType().Name) }
                 $restoreProgressState.RestoreStep = 'restore-final-legacy-verify'
-                try { $null = Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'final idle rollback' } catch { $restoreErrors.Add('legacy-verify:' + $_.Exception.GetBaseException().GetType().Name) }
+                try { $null = Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'final idle rollback' } catch {
+                    $legacyVerifyError = $_.Exception.GetBaseException()
+                    $restoreErrors.Add('legacy-verify:' + $legacyVerifyError.GetType().Name)
+                    $legacyVerifyDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message ([string]$legacyVerifyError.Message)
+                    if ($null -ne $legacyVerifyDetails) {
+                        Write-Host ('Idle rollback diagnostic stage=restore-final-legacy-verify details={0}' -f $legacyVerifyDetails) -ForegroundColor Red
+                    }
+                }
                 $restoreProgressState.RestoreStep = 'restore-final-file-preimage-verify'
                 try { $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins -ExpectedLocalRoot $localRoot } catch { $restoreErrors.Add('file-preimage-verify:' + $_.Exception.GetBaseException().GetType().Name) }
                 $restoreProgressState.RestoreStep = 'restore-final-idle-baseline-verify'

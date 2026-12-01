@@ -139,29 +139,31 @@ function Assert-CvrLegacyState {
         $before = $Expected.files[$index]
         $after = $actual.files[$index]
         if ([bool]$after.present -ne [bool]$before.present) {
-            $failures.Add('window-state presence changed')
+            $failures.Add(('window-state[{0}]:presence' -f $index))
             continue
         }
         if ($before.present) {
-            if ($after.bytes -cne $before.bytes) { $failures.Add('window-state content changed') }
-            if ($after.sddl -cne $before.sddl) { $failures.Add('window-state ACL changed') }
+            if ($after.bytes -cne $before.bytes) { $failures.Add(('window-state[{0}]:content' -f $index)) }
+            if ($after.sddl -cne $before.sddl) { $failures.Add(('window-state[{0}]:acl' -f $index)) }
         }
     }
     for ($index = 0; $index -lt $Expected.registry.Count; $index++) {
         $before = $Expected.registry[$index]
         $after = $actual.registry[$index]
         if ([bool]$after.present -ne [bool]$before.present) {
-            $failures.Add("Run value presence changed: $($before.hive)/Registry64/$($before.name)")
+            $failures.Add(('run-value[{0}]:presence' -f $index))
             continue
         }
-        if ($before.present -and (
-            $after.kind -cne $before.kind -or
-            -not (Test-CvrRegistryDataEqual -Expected $before.data -Actual $after.data)
-        )) {
-            $failures.Add("Run value type/data changed: $($before.hive)/Registry64/$($before.name)")
+        if ($before.present) {
+            if ($after.kind -cne $before.kind) { $failures.Add(('run-value[{0}]:kind' -f $index)) }
+            if (-not (Test-CvrRegistryDataEqual -Expected $before.data -Actual $after.data)) {
+                $failures.Add(('run-value[{0}]:data' -f $index))
+            }
         }
     }
-    if ($failures.Count) { throw "CVR $Phase state mismatch: $($failures -join '; ')." }
+    if ($failures.Count) {
+        throw ('CVR legacy state mismatch: {0}.' -f [string]::Join('; ', $failures.ToArray()))
+    }
 }
 
 function Assert-CvrInstallerChangedLegacyPreimage {
