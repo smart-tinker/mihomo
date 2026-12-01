@@ -441,6 +441,16 @@ try {
     . (Join-Path $networkLabStageRoot 'windows_idle_target_runtime.ps1')
     . (Join-Path $networkLabStageRoot 'windows_idle_preflight_target_operator.ps1')
 
+$restoreDiagnostic = Get-CvrIdleRestoreDiagnosticSummary -Errors @(
+    'gui-final:IOException',
+    'idle-service-final:helper-exit=1',
+    'recovery-verification:PreimageRestoreIncomplete'
+)
+Assert-PreflightTest ($restoreDiagnostic -ceq 'gui-final:IOException,idle-service-final:helper-exit=1,recovery-verification:PreimageRestoreIncomplete') 'Restore diagnostic must preserve only allowlisted failure stages, types, and helper exit code.'
+$unsafeRestoreDiagnostic = Get-CvrIdleRestoreDiagnosticSummary -Errors @('idle-service-final:C:\runner\private\opaque')
+Assert-PreflightTest ($unsafeRestoreDiagnostic -ceq 'unclassified') 'Restore diagnostic must redact unrecognized failure text.'
+Assert-PreflightTest ($unsafeRestoreDiagnostic -notmatch 'private|opaque|runner') 'Restore diagnostic leaked an unrecognized value.'
+
 
     $trafficStartedUtc = [DateTime]::UtcNow.AddSeconds(-1)
     $trafficCompletedUtc = [DateTime]::UtcNow
