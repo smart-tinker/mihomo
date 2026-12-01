@@ -1007,8 +1007,8 @@ exit ([int]$operatorExitCode)
         [PSCustomObject]@{ Stage='restore-final-legacy-preimage'; Operation='Restore-CvrLegacyState -State $capture.legacyState' }
         [PSCustomObject]@{ Stage='restore-final-service-precondition'; Operation="Get-InstalledCvrDirectory -ExpectedVersion '2.5.8'" }
         [PSCustomObject]@{ Stage='restore-idle-service'; Operation="Install-CvrIdleService -Version '2.5.8'" }
-        [PSCustomObject]@{ Stage='restore-final-core-pair-verify'; Operation="Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'final idle rollback'" }
-        [PSCustomObject]@{ Stage='restore-final-legacy-verify'; Operation="Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'final idle rollback'" }
+        [PSCustomObject]@{ Stage='restore-final-core-pair-verify'; Operation='Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase ''final idle rollback''' }
+        [PSCustomObject]@{ Stage='restore-final-legacy-verify'; Operation='Assert-CvrLegacyState -Expected $capture.legacyState -Phase ''final idle rollback''' }
         [PSCustomObject]@{ Stage='restore-final-file-preimage-verify'; Operation='Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins' }
         [PSCustomObject]@{ Stage='restore-final-idle-baseline-verify'; Operation="Get-CvrIdleBaselineObservation -Version '2.5.8'" }
         [PSCustomObject]@{ Stage='restore-final-error-summary'; Operation='Get-CvrIdleRestoreDiagnosticSummary -Errors $restoreErrors.ToArray()' }
