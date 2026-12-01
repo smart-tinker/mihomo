@@ -1029,10 +1029,10 @@ exit ([int]$operatorExitCode)
         [PSCustomObject]@{ Stage='restore-preimage-recovery-acceptance'; Trace='Write-Host ''Idle preimage stage=restore-preimage-recovery-acceptance'''; Operation='Invoke-CvrIdleCallback -Callback $recoveryVerificationScript' }
     )
     $callbackEntryTraceOffset = $finalRestoreSource.IndexOf("Write-Host 'Idle preimage callback entered.'", [StringComparison]::Ordinal)
-    $firstPreimageStageOffset = $finalRestoreSource.IndexOf("`$progressState.RestoreStep = 'restore-preimage-gui-file'", [StringComparison]::Ordinal)
+    $firstPreimageStageOffset = $finalRestoreSource.IndexOf("`$restoreProgressState.RestoreStep = 'restore-preimage-gui-file'", [StringComparison]::Ordinal)
     Assert-PreflightTest ($callbackEntryTraceOffset -ge 0 -and $firstPreimageStageOffset -gt $callbackEntryTraceOffset) 'The preimage callback must emit its entry trace before the first stage.'
     foreach ($stageContract in $preimageRestoreStageContracts) {
-        $stageMarker = "`$progressState.RestoreStep = '$($stageContract.Stage)'"
+        $stageMarker = "`$restoreProgressState.RestoreStep = '$($stageContract.Stage)'"
         $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
         $operationOffset = -1
         if ($markerOffset -ge 0) {
@@ -1050,7 +1050,7 @@ exit ([int]$operatorExitCode)
         [PSCustomObject]@{ Stage='restore-preimage-legacy-state'; Operation='Restore-CvrLegacyState -State $capture.legacyState'; MarkerSetTrace="Write-Host 'Idle preimage marker-set=restore-preimage-legacy-state'"; SuccessTrace="Write-Host 'Idle preimage result=restore-preimage-legacy-state status=success'"; FailureTrace="Write-Host ('Idle preimage result=restore-preimage-legacy-state status=failure error_type={0} hresult=0x{1}'"; ErrorAppend="$restoreErrors.Add('legacy-preimage:" }
     )
     foreach ($traceContract in $preimageMutationTraceContracts) {
-        $stageMarker = "`$progressState.RestoreStep = '$($traceContract.Stage)'"
+        $stageMarker = "`$restoreProgressState.RestoreStep = '$($traceContract.Stage)'"
         $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
         $markerSetOffset = $finalRestoreSource.IndexOf([string]$traceContract.MarkerSetTrace, [StringComparison]::Ordinal)
         $operationOffset = $finalRestoreSource.IndexOf([string]$traceContract.Operation, [StringComparison]::Ordinal)
@@ -1063,7 +1063,7 @@ exit ([int]$operatorExitCode)
     Write-Output ('idle-preflight-fixture: preimage-mutation-traces=' + $preimageMutationTraceContracts.Count)
 
     foreach ($stageContract in $finalRestoreStageContracts) {
-        $stageMarker = "`$progressState.RestoreStep = '$($stageContract.Stage)'"
+        $stageMarker = "`$restoreProgressState.RestoreStep = '$($stageContract.Stage)'"
         $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
         $operationOffset = -1
         if ($markerOffset -ge 0) {
