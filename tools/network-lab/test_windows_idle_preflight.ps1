@@ -1014,7 +1014,8 @@ exit ([int]$operatorExitCode)
         [PSCustomObject]@{ Stage='restore-final-error-summary'; Operation='Get-CvrIdleRestoreDiagnosticSummary -Errors $restoreErrors.ToArray()' }
         [PSCustomObject]@{ Stage='restore-final-return'; Operation='return $restored' }
     )
-    $finalRestoreSource = [IO.File]::ReadAllText($operatorPath, [Text.UTF8Encoding]::new($false, $true))
+    $finalRestoreOperatorPath = Join-Path $networkLabStageRoot 'windows_idle_preflight_target_operator.ps1'
+    $finalRestoreSource = [IO.File]::ReadAllText($finalRestoreOperatorPath, [Text.UTF8Encoding]::new($false, $true))
     foreach ($stageContract in $finalRestoreStageContracts) {
         $stageMarker = "`$progressState.RestoreStep = '$($stageContract.Stage)'"
         $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
