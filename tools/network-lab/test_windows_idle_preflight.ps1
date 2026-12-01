@@ -2132,6 +2132,36 @@ exit ([int]$operatorExitCode)
         Assert-PreflightTest ($restoreRefusal -cmatch $restoreDiagnosticPattern) 'Legacy restore did not report only indexed path-validation diagnostics.'
         Assert-PreflightTestSnapshot $sentinelBefore @($sentinelPath)
 
+        $invalidShapeState = [PSCustomObject]@{ files=@(); registry=@() }
+        $shapeRefusal = $null
+        try { Restore-CvrLegacyState -State $invalidShapeState }
+        catch { $shapeRefusal = [string]$_.Exception.Message }
+        $shapeDiagnosticPattern = '^CVR preimage rollback was incomplete: legacy-state:shape-check:RuntimeException:0x80131501\.$'
+        $shapeDiagnosticFailures = [Collections.Generic.List[string]]::new()
+        if ($shapeRefusal -cnotmatch $shapeDiagnosticPattern) { $shapeDiagnosticFailures.Add('state-shape') }
+        elseif ((Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $shapeRefusal) -cne 'legacy-state:shape-check:RuntimeException:0x80131501') {
+            $shapeDiagnosticFailures.Add('state-shape-parser')
+        }
+        Assert-PreflightTestSnapshot $sentinelBefore @($sentinelPath)
+
+        $wrongPathRestoreState = [PSCustomObject]@{
+            files = @(
+                [PSCustomObject]@{ path=(Join-Path $fixtureRoot 'wrong-window-state.json'); present=$false; bytes=$null; sddl=$null },
+                [PSCustomObject]@{ path=(Join-Path $reparseWindowStateRoot '.window-state.json'); present=$false; bytes=$null; sddl=$null }
+            )
+            registry = @()
+        }
+        $identityRefusal = $null
+        try { Restore-CvrLegacyState -State $wrongPathRestoreState }
+        catch { $identityRefusal = [string]$_.Exception.Message }
+        $identityDiagnosticPattern = '^CVR preimage rollback was incomplete: window-state\[0\]:path-identity:RuntimeException:0x80131501\.$'
+        if ($identityRefusal -cnotmatch $identityDiagnosticPattern) { $shapeDiagnosticFailures.Add('path-identity') }
+        elseif ((Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $identityRefusal) -cne 'window-state[0]:path-identity:RuntimeException:0x80131501') {
+            $shapeDiagnosticFailures.Add('path-identity-parser')
+        }
+        Assert-PreflightTest ($shapeDiagnosticFailures.Count -eq 0) ('Legacy restore diagnostics were not bounded: ' + [string]::Join('; ', $shapeDiagnosticFailures.ToArray()))
+        Assert-PreflightTestSnapshot $sentinelBefore @($sentinelPath)
+
         $missingLeafRefusal = $null
         try { $null = Assert-CvrLegacyStatePath -Path (Join-Path $reparseWindowStateRoot '.window-state.json') }
         catch { $missingLeafRefusal = $_.Exception.GetType().Name }
