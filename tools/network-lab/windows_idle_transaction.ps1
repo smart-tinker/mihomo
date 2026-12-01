@@ -90,7 +90,19 @@ function Invoke-CvrIdleCallback {
         if (-not $callbackException.Data.Contains('STCVRC.CallbackFrames')) {
             $callbackException.Data['STCVRC.CallbackFrames'] = $callbackFrames.ToArray()
         }
-        if ($callbackLine -gt 0 -and $callbackName -match '^[A-Za-z0-9_.-]{1,128}\.ps1
+        $callbackLocation = 'unknown'
+        if ($callbackLine -gt 0 -and $callbackName -match '^[A-Za-z0-9_.-]{1,128}\.ps1$') {
+            $callbackLocation = '{0}:{1}' -f $callbackName, $callbackLine
+            if (-not $callbackException.Data.Contains('STCVRC.CallbackLocation')) {
+                $callbackException.Data['STCVRC.CallbackLocation'] = $callbackLocation
+            }
+        }
+        $callbackType = [string]$callbackException.GetType().Name
+        if ($callbackType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $callbackType = 'Unknown' }
+        $callbackHresult = ([int]$callbackException.HResult).ToString('X8')
+        $callbackFrameText = $callbackFrames.ToArray() -join ','
+        Write-Host ('Idle callback diagnostic type={0} hresult=0x{1} location={2} frames={3}' -f $callbackType, $callbackHresult, $callbackLocation, $callbackFrameText)
+        # InvokeWithContext wraps callback exceptions; preserve the callback error.
         if ($failure.Exception -is [System.Management.Automation.MethodInvocationException] -and $failure.Exception.InnerException) {
             $failure = [System.Management.Automation.ErrorRecord]::new(
                 $failure.Exception.InnerException,
