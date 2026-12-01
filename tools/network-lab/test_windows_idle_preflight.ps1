@@ -471,6 +471,35 @@ Assert-PreflightTest ($mixedLegacyDetails -ceq 'window-state[0]:acl-descriptor:A
 $unsafeLegacyDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message ($safeLegacyError + ' C:\runner\private\fixture')
 Assert-PreflightTest ($null -eq $unsafeLegacyDetails) 'Legacy restore parser must reject unclassified target data.'
 
+$legacyMismatchBaseline = Get-CvrLegacyState
+$legacyMismatchRegistry = @(
+    foreach ($entry in @($legacyMismatchBaseline.registry)) {
+        [PSCustomObject]@{
+            hive = [string]$entry.hive
+            name = [string]$entry.name
+            present = [bool]$entry.present
+            kind = $entry.kind
+            data = $entry.data
+        }
+    }
+)
+$legacyMismatchRegistry[0].present = -not [bool]$legacyMismatchRegistry[0].present
+$legacyMismatchRegistry[0].kind = 'String'
+$legacyMismatchRegistry[0].data = 'SYNTHETIC_PRIVATE_REGISTRY_DATA'
+$legacyMismatchExpected = [PSCustomObject]@{
+    files = @($legacyMismatchBaseline.files)
+    registry = $legacyMismatchRegistry
+}
+$legacyMismatchMessage = $null
+try {
+    Assert-CvrLegacyState -Expected $legacyMismatchExpected -Phase 'preimage restore'
+} catch {
+    $legacyMismatchMessage = [string]$_.Exception.Message
+}
+$legacyMismatchDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $legacyMismatchMessage
+Assert-PreflightTest ($legacyMismatchDetails -ceq 'run-value[0]:presence') 'Legacy restore diagnostics must preserve an indexed Run-value state mismatch without target data.'
+Assert-PreflightTest ($legacyMismatchMessage -notmatch 'CurrentUser|LocalMachine|Clash Verge|SYNTHETIC_PRIVATE_REGISTRY_DATA') 'Legacy restore state-mismatch exception disclosed registry target data.'
+
 $restoreDiagnostic = Get-CvrIdleRestoreDiagnosticSummary -Errors @(
     'gui-final:IOException',
     'idle-service-final:helper-exit=1',
