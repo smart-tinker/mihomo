@@ -581,8 +581,14 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                         $recoveryVerified = Invoke-CvrIdleCallback -Callback $recoveryVerificationScript -FunctionContext $callbackFunctions -Arguments @($recoveryRequest)
                         if ($recoveryVerified -isnot [bool] -or -not $recoveryVerified) { throw 'Recovery acceptance callback did not pass.' }
                     } catch {
-                        $recoveryException = $_.Exception.GetBaseException()
+                        $recoveryErrorRecord = $_
+                        $recoveryException = $recoveryErrorRecord.Exception.GetBaseException()
                         $restoreState.recoveryVerificationErrorType = $recoveryException.GetType().Name
+                        $callbackValueType = 'null'
+                        if ($null -ne $recoveryVerificationScript) {
+                            $callbackValueType = $recoveryVerificationScript.GetType().Name
+                            if ($callbackValueType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $callbackValueType = 'unknown' }
+                        }
                         $commandName = 'unknown'
                         $commandProperty = $recoveryException.PSObject.Properties['CommandName']
                         if ($commandProperty -and $commandProperty.Value -is [string]) {
@@ -595,7 +601,22 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                             $candidateParameter = [string]$parameterProperty.Value
                             if ($candidateParameter -match '^[A-Za-z][A-Za-z0-9]{0,63}$') { $parameterName = $candidateParameter }
                         }
-                        Write-Host ('Idle recovery verification diagnostic type={0} command={1} parameter={2}' -f $restoreState.recoveryVerificationErrorType, $commandName, $parameterName) -ForegroundColor Red
+                        $callsiteFunction = 'unknown'
+                        $callsiteFile = 'unknown'
+                        $callsiteLine = '0'
+                        $invocationInfo = $recoveryErrorRecord.InvocationInfo
+                        if ($invocationInfo) {
+                            $invocationCommand = $invocationInfo.MyCommand
+                            if ($invocationCommand) {
+                                $candidateFunction = [string]$invocationCommand.Name
+                                if ($candidateFunction -match '^[A-Za-z][A-Za-z0-9_.-]{0,127}$') { $callsiteFunction = $candidateFunction }
+                            }
+                            $candidateFile = [IO.Path]::GetFileName([string]$invocationInfo.ScriptName)
+                            if ($candidateFile -match '^(?:test_)?windows_[A-Za-z0-9_.-]{1,128}\.ps1$') { $callsiteFile = $candidateFile }
+                            $candidateLine = [int]$invocationInfo.ScriptLineNumber
+                            if ($candidateLine -gt 0 -and $candidateLine -le 100000) { $callsiteLine = [string]$candidateLine }
+                        }
+                        Write-Host ('Idle recovery verification diagnostic type={0} command={1} parameter={2} callback={3} callsite={4}@{5}:{6}' -f $restoreState.recoveryVerificationErrorType, $commandName, $parameterName, $callbackValueType, $callsiteFunction, $callsiteFile, $callsiteLine) -ForegroundColor Red
                     }
                 } else {
                     $restoreState.recoveryVerificationErrorType = 'PreimageRestoreIncomplete'
