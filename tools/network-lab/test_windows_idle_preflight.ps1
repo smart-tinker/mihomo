@@ -1016,6 +1016,29 @@ exit ([int]$operatorExitCode)
     )
     $finalRestoreOperatorPath = Join-Path $networkLabStageRoot 'windows_idle_preflight_target_operator.ps1'
     $finalRestoreSource = [IO.File]::ReadAllText($finalRestoreOperatorPath, [Text.UTF8Encoding]::new($false, $true))
+    $preimageRestoreStageContracts = @(
+        [PSCustomObject]@{ Stage='restore-preimage-gui-file'; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui' }
+        [PSCustomObject]@{ Stage='restore-preimage-service-exe-file'; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe' }
+        [PSCustomObject]@{ Stage='restore-preimage-core-pair'; Operation='Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion' }
+        [PSCustomObject]@{ Stage='restore-preimage-legacy-state'; Operation='Restore-CvrLegacyState -State $capture.legacyState' }
+        [PSCustomObject]@{ Stage='restore-preimage-core-pair-verify'; Operation='Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase ''before native 2.5.8 rollback acceptance''' }
+        [PSCustomObject]@{ Stage='restore-preimage-legacy-verify'; Operation='Assert-CvrLegacyState -Expected $capture.legacyState -Phase ''before native 2.5.8 rollback acceptance''' }
+        [PSCustomObject]@{ Stage='restore-preimage-file-verify'; Operation='Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins' }
+        [PSCustomObject]@{ Stage='restore-preimage-service-verify'; Operation='Assert-NoService' }
+        [PSCustomObject]@{ Stage='restore-preimage-process-verify'; Operation='Assert-NoCvrProcesses' }
+        [PSCustomObject]@{ Stage='restore-preimage-recovery-acceptance'; Operation='Invoke-CvrIdleCallback -Callback $recoveryVerificationScript' }
+    )
+    foreach ($stageContract in $preimageRestoreStageContracts) {
+        $stageMarker = "`$progressState.RestoreStep = '$($stageContract.Stage)'"
+        $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
+        $operationOffset = -1
+        if ($markerOffset -ge 0) {
+            $operationOffset = $finalRestoreSource.IndexOf([string]$stageContract.Operation, $markerOffset, [StringComparison]::Ordinal)
+        }
+        Assert-PreflightTest ($markerOffset -ge 0 -and $operationOffset -gt $markerOffset) ('Preimage rollback must publish its safe stage marker before ' + $stageContract.Stage + '.')
+    }
+    Write-Output ('idle-preflight-fixture: preimage-restore-stage-contracts=' + $preimageRestoreStageContracts.Count)
+
     foreach ($stageContract in $finalRestoreStageContracts) {
         $stageMarker = "`$progressState.RestoreStep = '$($stageContract.Stage)'"
         $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
