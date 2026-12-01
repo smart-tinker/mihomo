@@ -142,7 +142,7 @@ function Get-CvrIdleLegacyRestoreDiagnosticDetails {
         'ArgumentException', 'ArgumentNullException', 'ArgumentOutOfRangeException',
         'DirectoryNotFoundException', 'FileNotFoundException', 'FormatException',
         'IOException', 'InvalidOperationException', 'NotSupportedException',
-        'ObjectDisposedException', 'PathTooLongException', 'SecurityException',
+        'ObjectDisposedException', 'PathTooLongException', 'RuntimeException', 'SecurityException',
         'SystemException', 'UnauthorizedAccessException'
     )
     $safeEntries = [Collections.Generic.List[string]]::new()
