@@ -246,15 +246,22 @@ function Restore-CvrLegacyState {
             $failures.Add(('window-state[{0}]:{1}:{2}:{3}' -f $fileIndex, $failureStage, $failureType, $failureHresult))
         }
     }
-    foreach ($entry in $State.registry) {
+    for ($registryIndex = 0; $registryIndex -lt $State.registry.Count; $registryIndex++) {
+        $entry = $State.registry[$registryIndex]
+        $failureStage = 'registry-write'
         try {
             if (-not $entry.present) {
+                $failureStage = 'registry-delete'
                 Remove-CvrLegacyRunValue -Hive $entry.hive -Name $entry.name
                 continue
             }
             Set-CvrLegacyRunValue -Hive $entry.hive -Name $entry.name -Kind $entry.kind -Data $entry.data
         } catch {
-            $failures.Add("Run-value preimage restore failed: $($entry.hive)/Registry64/$($entry.name)")
+            $failure = $_.Exception.GetBaseException()
+            $failureType = [string]$failure.GetType().Name
+            if ($failureType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $failureType = 'Exception' }
+            $failureHresult = '0x{0:X8}' -f ([BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$failure.HResult), 0))
+            $failures.Add(('run-value[{0}]:{1}:{2}:{3}' -f $registryIndex, $failureStage, $failureType, $failureHresult))
         }
     }
     if ($failures.Count) { throw "CVR preimage rollback was incomplete: $($failures -join '; ')." }

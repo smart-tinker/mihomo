@@ -114,7 +114,7 @@ function Get-CvrIdleLegacyRestoreDiagnosticDetails {
     if ($payloadLength -le 0) { return $null }
     $payload = $Message.Substring($prefix.Length, $payloadLength)
     $entries = @($payload -split '; ')
-    if ($entries.Count -lt 1 -or $entries.Count -gt 2) { return $null }
+    if ($entries.Count -lt 1 -or $entries.Count -gt 6) { return $null }
 
     $allowedTypes = @(
         'ArgumentException', 'ArgumentNullException', 'ArgumentOutOfRangeException',
@@ -124,14 +124,29 @@ function Get-CvrIdleLegacyRestoreDiagnosticDetails {
         'SystemException', 'UnauthorizedAccessException'
     )
     $safeEntries = [Collections.Generic.List[string]]::new()
-    $seenIndexes = [Collections.Generic.List[string]]::new()
+    $seenEntries = [Collections.Generic.List[string]]::new()
     foreach ($entry in $entries) {
-        $match = [regex]::Match([string]$entry, '^window-state\[(0|1)\]:(path-check|delete-check|delete-file|preimage-bytes|acl-descriptor|parent-directory|file-write|acl-read|acl-write|acl-verify):([A-Za-z][A-Za-z0-9_.]{0,63}):(0x[0-9A-F]{8})$')
-        if (-not $match.Success -or $allowedTypes -cnotcontains $match.Groups[3].Value) { return $null }
-        $index = $match.Groups[1].Value
-        if (@($seenIndexes | Where-Object { $_ -ceq $index }).Count -gt 0) { return $null }
-        $seenIndexes.Add($index)
-        $safeEntries.Add(('window-state[{0}]:{1}:{2}:{3}' -f $index, $match.Groups[2].Value, $match.Groups[3].Value, $match.Groups[4].Value))
+        $fileMatch = [regex]::Match([string]$entry, '^window-state\[(0|1)\]:(path-check|delete-check|delete-file|preimage-bytes|acl-descriptor|parent-directory|file-write|acl-read|acl-write|acl-verify):([A-Za-z][A-Za-z0-9_.]{0,63}):(0x[0-9A-F]{8})$')
+        if ($fileMatch.Success) {
+            $kind = 'window-state'
+            $index = $fileMatch.Groups[1].Value
+            $stage = $fileMatch.Groups[2].Value
+            $errorType = $fileMatch.Groups[3].Value
+            $hresult = $fileMatch.Groups[4].Value
+        } else {
+            $runMatch = [regex]::Match([string]$entry, '^run-value\[(0|1|2|3)\]:(registry-write|registry-delete):([A-Za-z][A-Za-z0-9_.]{0,63}):(0x[0-9A-F]{8})$')
+            if (-not $runMatch.Success) { return $null }
+            $kind = 'run-value'
+            $index = $runMatch.Groups[1].Value
+            $stage = $runMatch.Groups[2].Value
+            $errorType = $runMatch.Groups[3].Value
+            $hresult = $runMatch.Groups[4].Value
+        }
+        if ($allowedTypes -cnotcontains $errorType) { return $null }
+        $identity = '{0}[{1}]' -f $kind, $index
+        if (@($seenEntries | Where-Object { $_ -ceq $identity }).Count -gt 0) { return $null }
+        $seenEntries.Add($identity)
+        $safeEntries.Add(('{0}[{1}]:{2}:{3}:{4}' -f $kind, $index, $stage, $errorType, $hresult))
     }
     return [string]::Join('; ', $safeEntries.ToArray())
 }
