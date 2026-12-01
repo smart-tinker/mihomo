@@ -413,33 +413,44 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
 
             $progressState.RestoreStep = 'restore-stop-before-preimages'
             $preimageRestore = {
+                Write-Host 'Idle preimage callback entered.'
                 try {
-                    $progressState.RestoreStep = 'restore-preimage-gui-file'
+                    Write-Host 'Idle preimage stage=restore-preimage-gui-file'
+                $progressState.RestoreStep = 'restore-preimage-gui-file'
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui -Role 'gui' -ExpectedPath ([string]$capture.pinnedFiles.gui258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$context.ExpectedPins.gui258)
                 } catch { $restoreErrors.Add('gui-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
                 try {
-                    $progressState.RestoreStep = 'restore-preimage-service-exe-file'
+                    Write-Host 'Idle preimage stage=restore-preimage-service-exe-file'
+                $progressState.RestoreStep = 'restore-preimage-service-exe-file'
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe -Role 'service-exe' -ExpectedPath ([string]$capture.pinnedFiles.serviceExe258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $expectedServiceExecutableDirectory -ExpectedSha256 ([string]$context.ExpectedPins.serviceExe258)
                 } catch { $restoreErrors.Add('service-exe-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
+                Write-Host 'Idle preimage stage=restore-preimage-core-pair'
                 $progressState.RestoreStep = 'restore-preimage-core-pair'
                 try { $null = Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion '2.5.8' } catch { $restoreErrors.Add('core-pair-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
+                Write-Host 'Idle preimage stage=restore-preimage-legacy-state'
                 $progressState.RestoreStep = 'restore-preimage-legacy-state'
                 try { $null = Restore-CvrLegacyState -State $capture.legacyState } catch { $restoreErrors.Add('legacy-preimage:' + $_.Exception.GetBaseException().GetType().Name) }
 
                 if ($restoreErrors.Count -eq 0) {
                     try {
-                        $progressState.RestoreStep = 'restore-preimage-core-pair-verify'
+                        Write-Host 'Idle preimage stage=restore-preimage-core-pair-verify'
+                $progressState.RestoreStep = 'restore-preimage-core-pair-verify'
                         $null = Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'before native 2.5.8 rollback acceptance'
-                        $progressState.RestoreStep = 'restore-preimage-legacy-verify'
+                        Write-Host 'Idle preimage stage=restore-preimage-legacy-verify'
+                $progressState.RestoreStep = 'restore-preimage-legacy-verify'
                         $null = Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'before native 2.5.8 rollback acceptance'
-                        $progressState.RestoreStep = 'restore-preimage-file-verify'
+                        Write-Host 'Idle preimage stage=restore-preimage-file-verify'
+                $progressState.RestoreStep = 'restore-preimage-file-verify'
                         $null = Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins -ExpectedLocalRoot $localRoot
-                        $progressState.RestoreStep = 'restore-preimage-service-verify'
+                        Write-Host 'Idle preimage stage=restore-preimage-service-verify'
+                $progressState.RestoreStep = 'restore-preimage-service-verify'
                         $null = Assert-NoService
-                        $progressState.RestoreStep = 'restore-preimage-process-verify'
+                        Write-Host 'Idle preimage stage=restore-preimage-process-verify'
+                $progressState.RestoreStep = 'restore-preimage-process-verify'
                         $null = Assert-NoCvrProcesses
                         $progressState.RestoreStep = 'restore-2-5-8-recovery-acceptance'
-                        $progressState.RestoreStep = 'restore-preimage-recovery-acceptance'
+                        Write-Host 'Idle preimage stage=restore-preimage-recovery-acceptance'
+                $progressState.RestoreStep = 'restore-preimage-recovery-acceptance'
                         $recoveryRequest = [PSCustomObject]@{
                             installDirectory = [string]$installDirectory
                             expectedProgramFilesCoreSha256 = [string]$capture.corePair.programFiles.sha256
