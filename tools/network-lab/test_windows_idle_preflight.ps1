@@ -499,6 +499,11 @@ try {
 $legacyMismatchDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $legacyMismatchMessage
 Assert-PreflightTest ($legacyMismatchDetails -ceq 'run-value[0]:presence') 'Legacy restore diagnostics must preserve an indexed Run-value state mismatch without target data.'
 Assert-PreflightTest ($legacyMismatchMessage -notmatch 'CurrentUser|LocalMachine|Clash Verge|SYNTHETIC_PRIVATE_REGISTRY_DATA') 'Legacy restore state-mismatch exception disclosed registry target data.'
+$legacyRuntimeErrorMessage = 'CVR preimage rollback was incomplete: run-value[0]:registry-write:RuntimeException:0x80131501.'
+$legacyRuntimeErrorDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $legacyRuntimeErrorMessage
+Assert-PreflightTest ($legacyRuntimeErrorDetails -ceq 'run-value[0]:registry-write:RuntimeException:0x80131501') 'Legacy restore diagnostics must preserve an indexed RuntimeException without target data.'
+Assert-PreflightTest ($legacyRuntimeErrorDetails -notmatch 'CurrentUser|LocalMachine|Clash Verge|SYNTHETIC_PRIVATE_REGISTRY_DATA') 'Legacy RuntimeException diagnostic disclosed registry target data.'
+
 
 $restoreDiagnostic = Get-CvrIdleRestoreDiagnosticSummary -Errors @(
     'gui-final:IOException',
