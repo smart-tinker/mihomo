@@ -578,7 +578,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                             expectedServiceCoreSha256 = [string]$capture.corePair.service.sha256
                             recoveryServiceCorePreimagePath = [string]$capture.corePair.service.backup
                         }
-                        $recoveryVerified = Invoke-CvrIdleCallback -Callback $recoveryVerificationScript -FunctionContext $callbackFunctions -Arguments @($recoveryRequest)
+                        $recoveryVerified = Invoke-CvrIdleCallback -Callback $recoveryVerificationCallback -FunctionContext $callbackFunctions -Arguments @($recoveryRequest)
                         if ($recoveryVerified -isnot [bool] -or -not $recoveryVerified) { throw 'Recovery acceptance callback did not pass.' }
                     } catch {
                         $recoveryErrorRecord = $_
@@ -626,7 +626,10 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
 
             $progressState.RestoreStep = 'restore-stop-before-final-preimages'
             $finalRestore = {
-                param($restoreProgressState)
+                param(
+                    $restoreProgressState,
+                    [Parameter(Mandatory = $true)][scriptblock]$recoveryVerificationCallback
+                )
                 $restoreProgressState.RestoreStep = 'restore-final-gui-preimage'
                 try {
                     $null = Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui -Role 'gui' -ExpectedPath ([string]$capture.pinnedFiles.gui258) -ExpectedLocalRoot $localRoot -ExpectedDirectory $installDirectory -ExpectedSha256 ([string]$context.ExpectedPins.gui258)
@@ -702,7 +705,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                 $restoreProgressState.RestoreStep = 'restore-final-return'
                 return $restored
             }.GetNewClosure()
-            return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore -CallbackFunctions $callbackFunctions -MutationArguments @($progressState)
+            return Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $finalRestore -CallbackFunctions $callbackFunctions -MutationArguments @($progressState, $recoveryVerificationScript)
         }.GetNewClosure()
         VerifyScript = {
             param($context,$restored,$actionResult)
