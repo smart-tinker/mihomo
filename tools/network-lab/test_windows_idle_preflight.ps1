@@ -462,6 +462,12 @@ try {
     . (Join-Path $networkLabStageRoot 'windows_idle_target_runtime.ps1')
     . (Join-Path $networkLabStageRoot 'windows_idle_preflight_target_operator.ps1')
 
+$safeLegacyError = 'CVR preimage rollback was incomplete: window-state[0]:acl-descriptor:ArgumentException:0x80070057; window-state[1]:acl-descriptor:IOException:0x80070020.'
+$legacyDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message $safeLegacyError
+Assert-PreflightTest ($legacyDetails -ceq 'window-state[0]:acl-descriptor:ArgumentException:0x80070057; window-state[1]:acl-descriptor:IOException:0x80070020') 'Legacy restore parser must preserve only allowlisted stage, type, and HRESULT fields.'
+$unsafeLegacyDetails = Get-CvrIdleLegacyRestoreDiagnosticDetails -Message ($safeLegacyError + ' C:\runner\private\fixture')
+Assert-PreflightTest ($null -eq $unsafeLegacyDetails) 'Legacy restore parser must reject unclassified target data.'
+
 $restoreDiagnostic = Get-CvrIdleRestoreDiagnosticSummary -Errors @(
     'gui-final:IOException',
     'idle-service-final:helper-exit=1',
