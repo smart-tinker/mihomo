@@ -1584,6 +1584,26 @@ exit ([int]$operatorExitCode)
     } catch { $stopRefusal = $_.Exception.GetBaseException().GetType().Name }
     Assert-PreflightTest ($stopRefusal -ceq 'InvalidOperationException' -and $stopMutationCalls -eq 0) 'A failed stopped-state proof reached the dependent mutation.'
 
+    function Invoke-CvrIdleNestedProgressStateFixture {
+        $progressState = [ordered]@{ ActionStep = 'not-started'; RestoreStep = 'not-started' }
+        $callbackFunctions = Get-CvrIdleCallbackFunctionContext
+        $callback = {
+            $preimageRestore = {
+                Write-Host 'Synthetic preimage stage=restore-preimage-gui-file'
+                $progressState.RestoreStep = 'restore-preimage-gui-file'
+                Write-Host 'Synthetic preimage marker-set=restore-preimage-gui-file'
+            }.GetNewClosure()
+            $stopScript = { return [bool]$true }.GetNewClosure()
+            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions
+        }.GetNewClosure()
+        $null = Invoke-CvrIdleCallback -Callback $callback -FunctionContext $callbackFunctions
+        return [string]$progressState.RestoreStep
+    }
+    $nestedProgressState = Invoke-CvrIdleNestedProgressStateFixture
+    Assert-PreflightTest (
+        $nestedProgressState -ceq 'restore-preimage-gui-file'
+    ) 'Nested stopped-state restoration callback did not update its captured progress marker.'
+
     $script:stopFailureActionSnapshot = $null
     $script:stopFailureDependentMutationCalls = 0
     $stopFailureArguments = @{}
