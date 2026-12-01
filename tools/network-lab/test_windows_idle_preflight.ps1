@@ -1043,6 +1043,24 @@ exit ([int]$operatorExitCode)
         Assert-PreflightTest ($traceOffset -ge 0 -and $traceOffset -lt $markerOffset) ('Preimage rollback must emit its allowlisted stage trace before ' + $stageContract.Stage + '.')
     }
     Write-Output ('idle-preflight-fixture: preimage-restore-stage-contracts=' + $preimageRestoreStageContracts.Count)
+    $preimageMutationTraceContracts = @(
+        [PSCustomObject]@{ Stage='restore-preimage-gui-file'; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui'; MarkerSetTrace="Write-Host 'Idle preimage marker-set=restore-preimage-gui-file'"; SuccessTrace="Write-Host 'Idle preimage result=restore-preimage-gui-file status=success'"; FailureTrace="Write-Host ('Idle preimage result=restore-preimage-gui-file status=failure error_type={0} hresult=0x{1}'"; ErrorAppend="$restoreErrors.Add('gui-preimage:" }
+        [PSCustomObject]@{ Stage='restore-preimage-service-exe-file'; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe'; MarkerSetTrace="Write-Host 'Idle preimage marker-set=restore-preimage-service-exe-file'"; SuccessTrace="Write-Host 'Idle preimage result=restore-preimage-service-exe-file status=success'"; FailureTrace="Write-Host ('Idle preimage result=restore-preimage-service-exe-file status=failure error_type={0} hresult=0x{1}'"; ErrorAppend="$restoreErrors.Add('service-exe-preimage:" }
+        [PSCustomObject]@{ Stage='restore-preimage-core-pair'; Operation='Restore-CvrCorePairPreimage -Preimage $capture.corePair -HelperVersion ''2.5.8'''; MarkerSetTrace="Write-Host 'Idle preimage marker-set=restore-preimage-core-pair'"; SuccessTrace="Write-Host 'Idle preimage result=restore-preimage-core-pair status=success'"; FailureTrace="Write-Host ('Idle preimage result=restore-preimage-core-pair status=failure error_type={0} hresult=0x{1}'"; ErrorAppend="$restoreErrors.Add('core-pair-preimage:" }
+        [PSCustomObject]@{ Stage='restore-preimage-legacy-state'; Operation='Restore-CvrLegacyState -State $capture.legacyState'; MarkerSetTrace="Write-Host 'Idle preimage marker-set=restore-preimage-legacy-state'"; SuccessTrace="Write-Host 'Idle preimage result=restore-preimage-legacy-state status=success'"; FailureTrace="Write-Host ('Idle preimage result=restore-preimage-legacy-state status=failure error_type={0} hresult=0x{1}'"; ErrorAppend="$restoreErrors.Add('legacy-preimage:" }
+    )
+    foreach ($traceContract in $preimageMutationTraceContracts) {
+        $stageMarker = "`$progressState.RestoreStep = '$($traceContract.Stage)'"
+        $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
+        $markerSetOffset = $finalRestoreSource.IndexOf([string]$traceContract.MarkerSetTrace, [StringComparison]::Ordinal)
+        $operationOffset = $finalRestoreSource.IndexOf([string]$traceContract.Operation, [StringComparison]::Ordinal)
+        $successOffset = $finalRestoreSource.IndexOf([string]$traceContract.SuccessTrace, [StringComparison]::Ordinal)
+        $failureOffset = $finalRestoreSource.IndexOf([string]$traceContract.FailureTrace, [StringComparison]::Ordinal)
+        $errorAppendOffset = $finalRestoreSource.IndexOf([string]$traceContract.ErrorAppend, [StringComparison]::Ordinal)
+        Assert-PreflightTest ($markerOffset -ge 0 -and $markerSetOffset -gt $markerOffset -and $operationOffset -gt $markerSetOffset) ('Preimage marker must be observed after assignment and before ' + $traceContract.Stage + '.')
+        Assert-PreflightTest ($successOffset -gt $operationOffset -and $failureOffset -gt $operationOffset -and $errorAppendOffset -gt $failureOffset) ('Preimage operation must emit a safe success or failure result for ' + $traceContract.Stage + '.')
+    }
+    Write-Output ('idle-preflight-fixture: preimage-mutation-traces=' + $preimageMutationTraceContracts.Count)
 
     foreach ($stageContract in $finalRestoreStageContracts) {
         $stageMarker = "`$progressState.RestoreStep = '$($stageContract.Stage)'"
