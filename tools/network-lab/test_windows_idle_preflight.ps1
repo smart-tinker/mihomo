@@ -999,6 +999,32 @@ exit ([int]$operatorExitCode)
         [string]$validOperatorResult.receiptId -match '^[0-9a-f]{32}$' -and
         [string]::IsNullOrEmpty($validOperator.StdErr)
     ) ("The public Capture operator did not complete Capture/Plan/Preflight with distinct PASS evidence. status=$observedStatus reason=$observedReason result=$observedResult resultExit=$observedResultExitCode processExit=$observedProcessExitCode timedOut=$observedTimedOut childStopped=$observedChildStopped childExitCode=$observedChildExitCode stderrPresent=$stderrPresent.")
+
+    $finalRestoreStageContracts = @(
+        [PSCustomObject]@{ Stage='restore-final-gui-preimage'; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui' }
+        [PSCustomObject]@{ Stage='restore-final-service-exe-preimage'; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe' }
+        [PSCustomObject]@{ Stage='restore-final-core-pair-preimage'; Operation='Restore-CvrCorePairPreimage -Preimage $capture.corePair' }
+        [PSCustomObject]@{ Stage='restore-final-legacy-preimage'; Operation='Restore-CvrLegacyState -State $capture.legacyState' }
+        [PSCustomObject]@{ Stage='restore-final-service-precondition'; Operation="Get-InstalledCvrDirectory -ExpectedVersion '2.5.8'" }
+        [PSCustomObject]@{ Stage='restore-idle-service'; Operation="Install-CvrIdleService -Version '2.5.8'" }
+        [PSCustomObject]@{ Stage='restore-final-core-pair-verify'; Operation="Assert-CvrCorePairPreimage -Preimage $capture.corePair -Phase 'final idle rollback'" }
+        [PSCustomObject]@{ Stage='restore-final-legacy-verify'; Operation="Assert-CvrLegacyState -Expected $capture.legacyState -Phase 'final idle rollback'" }
+        [PSCustomObject]@{ Stage='restore-final-file-preimage-verify'; Operation='Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins' }
+        [PSCustomObject]@{ Stage='restore-final-idle-baseline-verify'; Operation="Get-CvrIdleBaselineObservation -Version '2.5.8'" }
+        [PSCustomObject]@{ Stage='restore-final-error-summary'; Operation='Get-CvrIdleRestoreDiagnosticSummary -Errors $restoreErrors.ToArray()' }
+        [PSCustomObject]@{ Stage='restore-final-return'; Operation='return $restored' }
+    )
+    $finalRestoreSource = [IO.File]::ReadAllText($operatorPath, [Text.UTF8Encoding]::new($false, $true))
+    foreach ($stageContract in $finalRestoreStageContracts) {
+        $stageMarker = "`$progressState.RestoreStep = '$($stageContract.Stage)'"
+        $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
+        $operationOffset = -1
+        if ($markerOffset -ge 0) {
+            $operationOffset = $finalRestoreSource.IndexOf([string]$stageContract.Operation, $markerOffset, [StringComparison]::Ordinal)
+        }
+        Assert-PreflightTest ($markerOffset -ge 0 -and $operationOffset -gt $markerOffset) ('Final rollback must publish its safe stage marker before ' + $stageContract.Stage + '.')
+    }
+    Write-Output ('idle-preflight-fixture: final-restore-stage-contracts=' + $finalRestoreStageContracts.Count)
     $expectedPublicFields = @('childExitCode','childStopped','exitCode','planSha256','reason','receiptId','result','sourceManifestSha256','status','timedOut')
     $actualPublicFields = @($validOperatorResult.PSObject.Properties.Name | Sort-Object)
     $publicSchemaMatches = ($actualPublicFields -join '|') -ceq ($expectedPublicFields -join '|')
