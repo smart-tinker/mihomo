@@ -2127,8 +2127,62 @@ exit ([int]$operatorExitCode)
         $restoreRefusal = $null
         try {
             Restore-CvrLegacyState -State $unsafeRestoreState
-        } catch { $restoreRefusal = $_.Exception.GetType().Name }
-        Assert-PreflightTest (-not [string]::IsNullOrEmpty($restoreRefusal)) 'Legacy restore accepted an AppData reparse path or deleted its sentinel.'
+        } catch { $restoreRefusal = [string]$_.Exception.Message }
+        $restoreDiagnosticPattern = '^CVR preimage rollback was incomplete: window-state\[0\]:path-check:RuntimeException:0x80131501\.
+        Assert-PreflightTestSnapshot $sentinelBefore @($sentinelPath)
+
+        $missingLeafRefusal = $null
+        try { $null = Assert-CvrLegacyStatePath -Path (Join-Path $reparseWindowStateRoot '.window-state.json') }
+        catch { $missingLeafRefusal = $_.Exception.GetType().Name }
+        Assert-PreflightTest (-not [string]::IsNullOrEmpty($missingLeafRefusal)) 'Legacy path guard missed reparse ancestors for an absent leaf.'
+        Assert-PreflightTestSnapshot $sentinelBefore @($sentinelPath)
+    } finally {
+        $env:APPDATA = Join-Path $fixtureRoot 'appdata'
+        if ($junctionCreated) { [IO.Directory]::Delete($reparseWindowStateRoot, $false) }
+    }
+
+} catch {
+    $failure = $_
+    $failureType = 'other'
+    $failureLine = 'unknown'
+    $failureSource = 'other'
+    $failureCommand = 'other'
+    try {
+        $candidateSource = [IO.Path]::GetFileName([string]$failure.InvocationInfo.ScriptName)
+        if ($candidateSource -match '^(?:test_windows_idle_preflight|windows_[a-z0-9_-]+)\.ps1$') { $failureSource = $candidateSource }
+        if ($failure.Exception -is [System.Management.Automation.CommandNotFoundException]) {
+            $candidateCommand = [string]$failure.Exception.CommandName
+            if ($candidateCommand -match '^[A-Za-z][A-Za-z0-9-]{0,63}$') { $failureCommand = $candidateCommand }
+        }
+        $candidateType = [string]$failure.Exception.GetType().Name
+        if ($candidateType -match '^[A-Za-z][A-Za-z0-9]{0,63}$') { $failureType = $candidateType }
+        $candidateLine = [int]$failure.InvocationInfo.ScriptLineNumber
+        if ($candidateLine -ge 1 -and $candidateLine -le 2500) {
+            $failureLine = [string]$candidateLine
+        } else {
+            $frames = [regex]::Matches([string]$failure.ScriptStackTrace, 'test_windows_idle_preflight\.ps1: line (\d{1,5})', [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+            if ($frames.Count -gt 0) { $failureLine = $frames[$frames.Count - 1].Groups[1].Value }
+        }
+    } catch {}
+    Write-Output ('idle-preflight-fixture: failure type=' + $failureType + ' source=' + $failureSource + ' command=' + $failureCommand + ' line=' + $failureLine)
+    throw
+} finally {
+    try {
+        if ($legacyFixture) { Remove-CvrSyntheticLegacyPreimage -Fixture $legacyFixture }
+    } finally {
+        try {
+            if (Test-Path -LiteralPath $fixtureRoot -PathType Container) {
+                Remove-Item -LiteralPath $fixtureRoot -Recurse -Force -ErrorAction Stop
+            }
+        } finally {
+            $env:APPDATA = $originalAppData
+            $env:ProgramData = $originalProgramData
+        }
+    }
+}
+Write-Output 'Windows public Capture/Plan/Preflight operator passed synthetic owner, service, alpha-core, stage-pin, idle, receipt-schema, restore, reparse, drift, refusal, and cleanup checks.'
+
+        Assert-PreflightTest ($restoreRefusal -cmatch $restoreDiagnosticPattern) 'Legacy restore did not report only indexed path-validation diagnostics.'
         Assert-PreflightTestSnapshot $sentinelBefore @($sentinelPath)
 
         $missingLeafRefusal = $null
