@@ -1923,6 +1923,22 @@ if ($stageBindingFailures.Count) {
 $targetCapture.PSObject.Properties.Remove('profileMarker')
 
 if ($script:nativeCalls -ne 0) { throw 'Idle capture fixture reached a native action tripwire.' }
+# Preserve a safe PowerShell error classification without echoing the command or error text.
+$callbackDiagnosticOutput = @(
+    & {
+        try {
+            $null = Invoke-CvrIdleCallback -Callback {
+                Get-Command -Name 'STCVRC-SYNTHETIC-MISSING-COMMAND-DO-NOT-LOG' -ErrorAction Stop
+            } -FunctionContext (Get-CvrIdleCallbackFunctionContext)
+        } catch { }
+    } 6>&1
+)
+$callbackDiagnosticText = @($callbackDiagnosticOutput | ForEach-Object {
+    if ($_ -is [System.Management.Automation.InformationRecord]) { [string]$_.MessageData } else { [string]$_ }
+}) -join [Environment]::NewLine
+Assert-IdleTransaction ($callbackDiagnosticText -match 'Idle callback diagnostic.*errorClass=command-not-found') 'Callback diagnostic omitted safe command-not-found classification.'
+Assert-IdleTransaction ($callbackDiagnosticText -notmatch 'STCVRC-SYNTHETIC-MISSING-COMMAND-DO-NOT-LOG') 'Callback diagnostic leaked the synthetic command name.'
+
 $fixtureSha256 = (Get-FileHash -LiteralPath $PSCommandPath -Algorithm SHA256).Hash.ToLowerInvariant()
 [pscustomobject]@{
     pass = $true
