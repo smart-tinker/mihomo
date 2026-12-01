@@ -1439,6 +1439,7 @@ function ConvertTo-CvrIdleTransactionCapture {
         expectedPins = $pins
         pinnedFiles = $files
         rollbackState = $Receipt.rollbackState
+        legacyState = $Receipt.rollbackState.legacyState
         idleObservation = $observation
         corePair = $Receipt.corePair
     }
