@@ -761,7 +761,7 @@ class CIContractTests(unittest.TestCase):
         candidate_traffic = operator.index("Invoke-CvrIdleCallback -Callback $candidateTrafficScript", action)
         restore = operator.index("RestoreScript = {", candidate_traffic)
         rollback_installer = operator.index("Invoke-CvrInstaller -Version '2.5.8'", restore)
-        recovery_callback_call = operator.index("Invoke-CvrIdleCallback -Callback $recoveryVerificationScript", rollback_installer)
+        recovery_callback_call = operator.index("Invoke-CvrIdleCallback -Callback $recoveryVerificationCallback -FunctionContext $callbackFunctions -Arguments @($recoveryRequest)", rollback_installer)
         self.assertLess(action, candidate_traffic)
         self.assertLess(candidate_traffic, restore)
         self.assertLess(restore, rollback_installer)

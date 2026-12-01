@@ -1090,7 +1090,7 @@ exit ([int]$operatorExitCode)
         [PSCustomObject]@{ Stage='restore-preimage-file-verify'; Trace='Write-Host ''Idle preimage stage=restore-preimage-file-verify'''; Operation='Assert-CvrIdleRollbackState -Capture $capture -ExpectedPins $context.ExpectedPins' }
         [PSCustomObject]@{ Stage='restore-preimage-service-verify'; Trace='Write-Host ''Idle preimage stage=restore-preimage-service-verify'''; Operation='Assert-NoService' }
         [PSCustomObject]@{ Stage='restore-preimage-process-verify'; Trace='Write-Host ''Idle preimage stage=restore-preimage-process-verify'''; Operation='Assert-NoCvrProcesses' }
-        [PSCustomObject]@{ Stage='restore-preimage-recovery-acceptance'; Trace='Write-Host ''Idle preimage stage=restore-preimage-recovery-acceptance'''; Operation='Invoke-CvrIdleCallback -Callback $recoveryVerificationScript' }
+        [PSCustomObject]@{ Stage='restore-preimage-recovery-acceptance'; Trace='Write-Host ''Idle preimage stage=restore-preimage-recovery-acceptance'''; Operation='Invoke-CvrIdleCallback -Callback $recoveryVerificationCallback -FunctionContext $callbackFunctions -Arguments @($recoveryRequest)' }
     )
     $callbackEntryTraceOffset = $finalRestoreSource.IndexOf("Write-Host 'Idle preimage callback entered.'", [StringComparison]::Ordinal)
     $firstPreimageStageOffset = $finalRestoreSource.IndexOf("`$restoreProgressState.RestoreStep = 'restore-preimage-gui-file'", [StringComparison]::Ordinal)
