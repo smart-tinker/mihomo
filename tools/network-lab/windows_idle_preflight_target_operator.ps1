@@ -148,7 +148,7 @@ function Get-CvrIdleLegacyRestoreDiagnosticDetails {
     $safeEntries = [Collections.Generic.List[string]]::new()
     $seenEntries = [Collections.Generic.List[string]]::new()
     foreach ($entry in $entries) {
-        $fileMatch = [regex]::Match([string]$entry, '^window-state\[(0|1)\]:(path-check|delete-check|delete-file|preimage-bytes|acl-descriptor|parent-directory|file-write|acl-read|acl-write|acl-verify):([A-Za-z][A-Za-z0-9_.]{0,63}):(0x[0-9A-F]{8})$')
+        $fileMatch = [regex]::Match([string]$entry, '^window-state\[(0|1)\]:(path-check|path-identity|delete-check|delete-file|preimage-bytes|acl-descriptor|parent-directory|file-write|acl-read|acl-write|acl-verify):([A-Za-z][A-Za-z0-9_.]{0,63}):(0x[0-9A-F]{8})$')
         if ($fileMatch.Success) {
             $kind = 'window-state'
             $index = $fileMatch.Groups[1].Value
@@ -157,18 +157,31 @@ function Get-CvrIdleLegacyRestoreDiagnosticDetails {
             $hresult = $fileMatch.Groups[4].Value
         } else {
             $runMatch = [regex]::Match([string]$entry, '^run-value\[(0|1|2|3)\]:(registry-write|registry-delete):([A-Za-z][A-Za-z0-9_.]{0,63}):(0x[0-9A-F]{8})$')
-            if (-not $runMatch.Success) { return $null }
-            $kind = 'run-value'
-            $index = $runMatch.Groups[1].Value
-            $stage = $runMatch.Groups[2].Value
-            $errorType = $runMatch.Groups[3].Value
-            $hresult = $runMatch.Groups[4].Value
+            if ($runMatch.Success) {
+                $kind = 'run-value'
+                $index = $runMatch.Groups[1].Value
+                $stage = $runMatch.Groups[2].Value
+                $errorType = $runMatch.Groups[3].Value
+                $hresult = $runMatch.Groups[4].Value
+            } else {
+                $stateMatch = [regex]::Match([string]$entry, '^legacy-state:(shape-check):([A-Za-z][A-Za-z0-9_.]{0,63}):(0x[0-9A-F]{8})$')
+                if (-not $stateMatch.Success) { return $null }
+                $kind = 'legacy-state'
+                $index = $null
+                $stage = $stateMatch.Groups[1].Value
+                $errorType = $stateMatch.Groups[2].Value
+                $hresult = $stateMatch.Groups[3].Value
+            }
         }
         if ($allowedTypes -cnotcontains $errorType) { return $null }
-        $identity = '{0}[{1}]' -f $kind, $index
+        $identity = if ($kind -ceq 'legacy-state') { $kind } else { '{0}[{1}]' -f $kind, $index }
         if (@($seenEntries | Where-Object { $_ -ceq $identity }).Count -gt 0) { return $null }
         $seenEntries.Add($identity)
-        $safeEntries.Add(('{0}[{1}]:{2}:{3}:{4}' -f $kind, $index, $stage, $errorType, $hresult))
+        if ($kind -ceq 'legacy-state') {
+            $safeEntries.Add(('legacy-state:{0}:{1}:{2}' -f $stage, $errorType, $hresult))
+        } else {
+            $safeEntries.Add(('{0}[{1}]:{2}:{3}:{4}' -f $kind, $index, $stage, $errorType, $hresult))
+        }
     }
     return [string]::Join('; ', $safeEntries.ToArray())
 }

@@ -194,11 +194,13 @@ function Restore-CvrLegacyState {
         (Join-Path $windowStateRoot '.window-state.json')
     )
     if (-not $State -or @($State.files).Count -ne $expectedPaths.Count) {
-        throw 'CVR window-state rollback paths are invalid.'
+        throw 'CVR preimage rollback was incomplete: legacy-state:shape-check:RuntimeException:0x80131501.'
     }
     for ($index = 0; $index -lt $expectedPaths.Count; $index++) {
         $path = [IO.Path]::GetFullPath([string]$State.files[$index].path)
-        if ($path -ine $expectedPaths[$index]) { throw 'CVR window-state rollback paths are invalid.' }
+        if ($path -ine $expectedPaths[$index]) {
+            throw ('CVR preimage rollback was incomplete: window-state[{0}]:path-identity:RuntimeException:0x80131501.' -f $index)
+        }
         try {
             $null = Assert-CvrLegacyStatePath -Path $path
         } catch {
