@@ -522,7 +522,7 @@ jobs:
       core-sha256: ${{ steps.build.outputs.core-sha256 }}
       wasm-sha256: ${{ steps.build.outputs.wasm-sha256 }}
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
