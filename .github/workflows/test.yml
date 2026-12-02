@@ -641,6 +641,14 @@ jobs:
           & $powershell51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $test
           if ($LASTEXITCODE -ne 0) { throw 'Native UDP parent readiness check failed.' }
 
+      - name: Check bounded native waits before build
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $test = Join-Path $env:PR_SOURCE 'tools\network-lab\test_windows_native_waits.ps1'
+          $powershell51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          & $powershell51 -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File $test
+          if ($LASTEXITCODE -ne 0) { throw 'Bounded native waits regression failed.' }
+
       - name: Fresh native Windows core build
         id: build
         shell: bash
