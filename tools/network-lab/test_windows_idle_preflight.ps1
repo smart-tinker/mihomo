@@ -1032,6 +1032,13 @@ exit ([int]$operatorExitCode)
         Assert-CaptureOperatorResponse -Invocation $invocation -ExpectedStatus $Status -ExpectedReason $Reason -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
     }
 
+    Write-Output 'idle-preflight-fixture: before-external-core-preimage-reject'
+    $externalCorePreimageBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+    $externalCorePreimage = Invoke-CaptureOperatorScenario -Name 'external-core-preimages' -Scenario (New-CaptureOperatorScenario)
+    $externalCorePreimageAfter = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+    Assert-CaptureOperatorNoOutput -Before $externalCorePreimageBefore -After $externalCorePreimageAfter -Reason 'external-core-preimages'
+    Assert-CaptureOperatorResponse -Invocation $externalCorePreimage -ExpectedStatus 'INCOMPLETE' -ExpectedReason 'rollback-state' -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
+    Write-Output 'idle-preflight-fixture: external-core-preimage-rejected'
     $operatorOutputsBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
     $operatorCaptureDirectoriesBefore = @(Get-ChildItem -LiteralPath $localRoot -Directory -Filter 'capture-idle-*' -ErrorAction Stop | ForEach-Object { $_.FullName })
     $operatorPlanDirectoriesBefore = @(Get-ChildItem -LiteralPath $localRoot -Directory -Filter 'prepared-idle-*' -ErrorAction Stop | ForEach-Object { $_.FullName })
