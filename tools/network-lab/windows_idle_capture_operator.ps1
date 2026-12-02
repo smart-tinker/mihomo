@@ -559,6 +559,9 @@ function Invoke-CvrIdleCaptureOperator {
         $request = ConvertFrom-Json -InputObject $requestText -ErrorAction Stop
         if ($request -isnot [PSCustomObject] -or
             $request.Capture -isnot [PSCustomObject] -or
+            $request.Capture.corePair -isnot [PSCustomObject] -or
+            $request.Capture.corePair.programFiles -isnot [PSCustomObject] -or
+            $request.Capture.corePair.service -isnot [PSCustomObject] -or
             $request.Capture.pinnedFiles -isnot [PSCustomObject] -or
             $request.ExpectedPins -isnot [PSCustomObject] -or
             $request.Observer -isnot [PSCustomObject] -or
@@ -570,6 +573,32 @@ function Invoke-CvrIdleCaptureOperator {
             $request.Capture.PSObject.Properties['rollbackState']) {
             return [PSCustomObject]@{ Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'stale-seed') }
         }
+        $coreBackupRoot = [IO.Path]::GetFullPath($local)
+        foreach ($role in @('programFiles','service')) {
+            $entry = $request.Capture.corePair.$role
+            $label = if ($role -ceq 'programFiles') { 'program-files' } else { 'service' }
+            try {
+                $backupPath = [IO.Path]::GetFullPath([string]$entry.backup)
+                $backupPathPin = [IO.Path]::GetFullPath([string]$entry.backupPathPin)
+                $backupRoot = [IO.Path]::GetFullPath([string]$entry.backupRoot)
+                $backupDirectory = [IO.Path]::GetDirectoryName($backupPath)
+                $backupParent = [IO.Path]::GetDirectoryName($backupDirectory)
+            } catch {
+                return [PSCustomObject]@{
+                    Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'rollback-state' -FailureStage 'rollback-paths' -FailureType 'InvalidDataException')
+                }
+            }
+            if ($backupRoot -ine $coreBackupRoot -or
+                $backupPath -ine $backupPathPin -or
+                [IO.Path]::GetFileName($backupPath) -cne 'verge-mihomo.exe' -or
+                $backupParent -ine $coreBackupRoot -or
+                [IO.Path]::GetFileName($backupDirectory) -cnotmatch ("^stcvrc-core-preimage-" + $label + "-[0-9a-f]{32}$")) {
+                return [PSCustomObject]@{
+                    Public = (New-CvrIdleOperatorOutcome -Status 'INCOMPLETE' -Reason 'rollback-state' -FailureStage 'rollback-paths' -FailureType 'InvalidDataException')
+                }
+            }
+        }
+
         $payloadPins = [ordered]@{
             candidateCore = 'payload/verge-mihomo.exe'
             updateInstaller = 'payload/Clash.Verge_2.5.10_x64-setup.exe'

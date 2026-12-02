@@ -644,8 +644,11 @@ try {
     $pinPaths.serviceExe258 = $serviceExePath
     [IO.File]::WriteAllBytes($programFilesPath, [byte[]]@(2, 5, 8, 4))
     [IO.File]::WriteAllBytes($serviceCorePath, [byte[]]@(2, 5, 8, 5))
-    $programFilesBackup = Save-CvrCorePreimageBackup -Root $fixtureRoot -Label 'program-files' -SourcePath $programFilesPath -ExpectedSha256 (Get-FileHash -LiteralPath $programFilesPath -Algorithm SHA256).Hash
-    $serviceBackup = Save-CvrCorePreimageBackup -Root $fixtureRoot -Label 'service' -SourcePath $serviceCorePath -ExpectedSha256 (Get-FileHash -LiteralPath $serviceCorePath -Algorithm SHA256).Hash
+    $programFilesBackup = Save-CvrCorePreimageBackup -Root $localRoot -Label 'program-files' -SourcePath $programFilesPath -ExpectedSha256 (Get-FileHash -LiteralPath $programFilesPath -Algorithm SHA256).Hash
+    $serviceBackup = Save-CvrCorePreimageBackup -Root $localRoot -Label 'service' -SourcePath $serviceCorePath -ExpectedSha256 (Get-FileHash -LiteralPath $serviceCorePath -Algorithm SHA256).Hash
+    $externalCoreBackupRoot = Join-Path $fixtureRoot 'external-core-backups'
+    New-PreflightTestDirectory $externalCoreBackupRoot
+    $serviceExternalBackup = Save-CvrCorePreimageBackup -Root $externalCoreBackupRoot -Label 'service' -SourcePath $serviceCorePath -ExpectedSha256 (Get-FileHash -LiteralPath $serviceCorePath -Algorithm SHA256).Hash
     $programFilesSha = (Get-FileHash -LiteralPath $programFilesPath -Algorithm SHA256).Hash.ToLowerInvariant()
     $serviceSha = (Get-FileHash -LiteralPath $serviceCorePath -Algorithm SHA256).Hash.ToLowerInvariant()
 
@@ -863,6 +866,13 @@ try {
     $seedBytes = [Text.UTF8Encoding]::new($false, $true).GetBytes(
         (ConvertTo-Json -InputObject $seedRequest -Depth 20 -Compress -ErrorAction Stop)
     )
+    $outsideStageSeed = ConvertFrom-Json -InputObject ([Text.UTF8Encoding]::new($false, $true).GetString($seedBytes)) -ErrorAction Stop
+    foreach ($field in @('backup','backupPathPin','backupRoot','backupSddl','backupDirectorySddl')) {
+        $outsideStageSeed.Capture.corePair.service.$field = [string]$serviceExternalBackup.$field
+    }
+    $outsideStageSeedBytes = [Text.UTF8Encoding]::new($false, $true).GetBytes(
+        (ConvertTo-Json -InputObject $outsideStageSeed -Depth 20 -Compress -ErrorAction Stop)
+    )
     Write-PreflightTestFile -Path $seedPath -Bytes $seedBytes -Protected
     $operatorFixtureRoot = Join-Path $fixtureRoot 'operator-fixtures'
     New-PreflightTestDirectory $operatorFixtureRoot
@@ -931,7 +941,7 @@ exit ([int]$operatorExitCode)
     Write-PreflightTestFile -Path $bootstrapPath -Bytes ([Text.UTF8Encoding]::new($false, $true).GetBytes($bootstrapSource)) -Protected
     $operatorTrackedPaths = @(
         $manifestPath, $programFilesPath, $serviceCorePath, $guiPath, $serviceExePath,
-        $programFilesBackup.backup, $serviceBackup.backup, $seedPath
+        $programFilesBackup.backup, $serviceBackup.backup, $serviceExternalBackup.backup, $seedPath
     ) + @($legacyFixture.state.files | Where-Object { $_.present } | ForEach-Object { $_.path }) +
         @($pinPaths.Values) + @($operatorStageFiles | ForEach-Object { Join-Path $networkLabStageRoot $_ })
     $operatorInputSnapshot = Get-PreflightTestSnapshot -Paths $operatorTrackedPaths
@@ -1032,13 +1042,18 @@ exit ([int]$operatorExitCode)
         Assert-CaptureOperatorResponse -Invocation $invocation -ExpectedStatus $Status -ExpectedReason $Reason -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
     }
 
-    Write-Output 'idle-preflight-fixture: before-external-core-preimage-reject'
-    $externalCorePreimageBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
-    $externalCorePreimage = Invoke-CaptureOperatorScenario -Name 'external-core-preimages' -Scenario (New-CaptureOperatorScenario)
-    $externalCorePreimageAfter = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
-    Assert-CaptureOperatorNoOutput -Before $externalCorePreimageBefore -After $externalCorePreimageAfter -Reason 'external-core-preimages'
-    Assert-CaptureOperatorResponse -Invocation $externalCorePreimage -ExpectedStatus 'INCOMPLETE' -ExpectedReason 'rollback-state' -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
-    Write-Output 'idle-preflight-fixture: external-core-preimage-rejected'
+    Write-Output 'idle-preflight-fixture: before-external-service-core-preimage-reject'
+    [IO.File]::WriteAllBytes($seedPath, $outsideStageSeedBytes)
+    try {
+        $externalCorePreimageBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+        $externalCorePreimage = Invoke-CaptureOperatorScenario -Name 'external-service-core-preimage' -Scenario (New-CaptureOperatorScenario)
+        $externalCorePreimageAfter = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
+        Assert-CaptureOperatorNoOutput -Before $externalCorePreimageBefore -After $externalCorePreimageAfter -Reason 'external-service-core-preimage'
+        Assert-CaptureOperatorResponse -Invocation $externalCorePreimage -ExpectedStatus 'INCOMPLETE' -ExpectedReason 'rollback-state' -StageRoot $stageRoot -RequestPath $seedPath -TargetIdentity $targetIdentity -ServiceImagePath $pinPaths.serviceExe258 -OwnerSid $seedRequest.Observer.ExpectedOwnerSid
+    } finally {
+        [IO.File]::WriteAllBytes($seedPath, $seedBytes)
+    }
+    Write-Output 'idle-preflight-fixture: external-service-core-preimage-rejected'
     $operatorOutputsBefore = Get-CaptureOperatorOutputCounts -LocalRoot $localRoot
     $operatorCaptureDirectoriesBefore = @(Get-ChildItem -LiteralPath $localRoot -Directory -Filter 'capture-idle-*' -ErrorAction Stop | ForEach-Object { $_.FullName })
     $operatorPlanDirectoriesBefore = @(Get-ChildItem -LiteralPath $localRoot -Directory -Filter 'prepared-idle-*' -ErrorAction Stop | ForEach-Object { $_.FullName })
