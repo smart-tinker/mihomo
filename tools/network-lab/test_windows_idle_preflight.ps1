@@ -1080,6 +1080,19 @@ exit ([int]$operatorExitCode)
     )
     $finalRestoreOperatorPath = Join-Path $networkLabStageRoot 'windows_idle_preflight_target_operator.ps1'
     $finalRestoreSource = [IO.File]::ReadAllText($finalRestoreOperatorPath, [Text.UTF8Encoding]::new($false, $true))
+    $preimageRestoreStart = $finalRestoreSource.IndexOf('$preimageRestore = {', [StringComparison]::Ordinal)
+    Assert-PreflightTest ($preimageRestoreStart -ge 0) 'The preimage restore closure is missing.'
+    $preimageRestoreEnd = -1
+    if ($preimageRestoreStart -ge 0) {
+        $preimageRestoreEnd = $finalRestoreSource.IndexOf('Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore', $preimageRestoreStart, [StringComparison]::Ordinal)
+    }
+    Assert-PreflightTest ($preimageRestoreEnd -gt $preimageRestoreStart) 'The preimage restore closure boundary is missing.'
+    $preimageRestoreSource = ''
+    if ($preimageRestoreEnd -gt $preimageRestoreStart) {
+        $preimageRestoreSource = $finalRestoreSource.Substring($preimageRestoreStart, $preimageRestoreEnd - $preimageRestoreStart)
+    }
+    Assert-PreflightTest ($preimageRestoreSource.Contains('[Parameter(Mandatory = $true)][scriptblock]$recoveryVerificationCallback')) 'The preimage restore closure must receive its recovery callback explicitly.'
+    Assert-PreflightTest ($finalRestoreSource.Contains('-MutationArguments @($progressState, $recoveryVerificationScript)')) 'The stopped preimage restore call must pass the recovery callback explicitly.'
     $preimageRestoreStageContracts = @(
         [PSCustomObject]@{ Stage='restore-preimage-gui-file'; Trace='Write-Host ''Idle preimage stage=restore-preimage-gui-file'''; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.gui' }
         [PSCustomObject]@{ Stage='restore-preimage-service-exe-file'; Trace='Write-Host ''Idle preimage stage=restore-preimage-service-exe-file'''; Operation='Restore-CvrIdleFilePreimage -Entry $capture.rollbackState.serviceExe' }
@@ -1092,18 +1105,18 @@ exit ([int]$operatorExitCode)
         [PSCustomObject]@{ Stage='restore-preimage-process-verify'; Trace='Write-Host ''Idle preimage stage=restore-preimage-process-verify'''; Operation='Assert-NoCvrProcesses' }
         [PSCustomObject]@{ Stage='restore-preimage-recovery-acceptance'; Trace='Write-Host ''Idle preimage stage=restore-preimage-recovery-acceptance'''; Operation='Invoke-CvrIdleCallback -Callback $recoveryVerificationCallback -FunctionContext $callbackFunctions -Arguments @($recoveryRequest)' }
     )
-    $callbackEntryTraceOffset = $finalRestoreSource.IndexOf("Write-Host 'Idle preimage callback entered.'", [StringComparison]::Ordinal)
-    $firstPreimageStageOffset = $finalRestoreSource.IndexOf("`$restoreProgressState.RestoreStep = 'restore-preimage-gui-file'", [StringComparison]::Ordinal)
+    $callbackEntryTraceOffset = $preimageRestoreSource.IndexOf("Write-Host 'Idle preimage callback entered.'", [StringComparison]::Ordinal)
+    $firstPreimageStageOffset = $preimageRestoreSource.IndexOf("`$restoreProgressState.RestoreStep = 'restore-preimage-gui-file'", [StringComparison]::Ordinal)
     Assert-PreflightTest ($callbackEntryTraceOffset -ge 0 -and $firstPreimageStageOffset -gt $callbackEntryTraceOffset) 'The preimage callback must emit its entry trace before the first stage.'
     foreach ($stageContract in $preimageRestoreStageContracts) {
         $stageMarker = "`$restoreProgressState.RestoreStep = '$($stageContract.Stage)'"
-        $markerOffset = $finalRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
+        $markerOffset = $preimageRestoreSource.IndexOf($stageMarker, [StringComparison]::Ordinal)
         $operationOffset = -1
         if ($markerOffset -ge 0) {
-            $operationOffset = $finalRestoreSource.IndexOf([string]$stageContract.Operation, $markerOffset, [StringComparison]::Ordinal)
+            $operationOffset = $preimageRestoreSource.IndexOf([string]$stageContract.Operation, $markerOffset, [StringComparison]::Ordinal)
         }
         Assert-PreflightTest ($markerOffset -ge 0 -and $operationOffset -gt $markerOffset) ('Preimage rollback must publish its safe stage marker before ' + $stageContract.Stage + '.')
-        $traceOffset = $finalRestoreSource.IndexOf([string]$stageContract.Trace, [StringComparison]::Ordinal)
+        $traceOffset = $preimageRestoreSource.IndexOf([string]$stageContract.Trace, [StringComparison]::Ordinal)
         Assert-PreflightTest ($traceOffset -ge 0 -and $traceOffset -lt $markerOffset) ('Preimage rollback must emit its allowlisted stage trace before ' + $stageContract.Stage + '.')
     }
     Write-Output ('idle-preflight-fixture: preimage-restore-stage-contracts=' + $preimageRestoreStageContracts.Count)

@@ -501,7 +501,10 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
 
             $progressState.RestoreStep = 'restore-stop-before-preimages'
             $preimageRestore = {
-                param($restoreProgressState)
+                param(
+                    $restoreProgressState,
+                    [Parameter(Mandatory = $true)][scriptblock]$recoveryVerificationCallback
+                )
                 Write-Host 'Idle preimage callback entered.'
                 try {
                     Write-Host 'Idle preimage stage=restore-preimage-gui-file'
@@ -585,8 +588,8 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                         $recoveryException = $recoveryErrorRecord.Exception.GetBaseException()
                         $restoreState.recoveryVerificationErrorType = $recoveryException.GetType().Name
                         $callbackValueType = 'null'
-                        if ($null -ne $recoveryVerificationScript) {
-                            $callbackValueType = $recoveryVerificationScript.GetType().Name
+                        if ($null -ne $recoveryVerificationCallback) {
+                            $callbackValueType = $recoveryVerificationCallback.GetType().Name
                             if ($callbackValueType -notmatch '^[A-Za-z][A-Za-z0-9_.]{0,63}$') { $callbackValueType = 'unknown' }
                         }
                         $commandName = 'unknown'
@@ -622,7 +625,7 @@ function Invoke-CvrIdlePreflightTargetAcceptance {
                     $restoreState.recoveryVerificationErrorType = 'PreimageRestoreIncomplete'
                 }
             }.GetNewClosure()
-            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions -MutationArguments @($progressState)
+            $null = Invoke-CvrIdleStoppedMutation -StopScript $stopScript -MutationScript $preimageRestore -CallbackFunctions $callbackFunctions -MutationArguments @($progressState, $recoveryVerificationScript)
 
             $progressState.RestoreStep = 'restore-stop-before-final-preimages'
             $finalRestore = {
