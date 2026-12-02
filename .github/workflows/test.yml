@@ -585,7 +585,23 @@ jobs:
             if (Test-Path -LiteralPath $normalAppDataPath) { throw 'Synthetic rollback changed the normal CVR app-data path.' }
           } finally {
             $env:APPDATA = $normalAppDataRoot
-            Remove-Item -LiteralPath $selfCheckAppDataRoot -Recurse -Force -ErrorAction Stop
+            $syntheticStateRoot = Join-Path $selfCheckAppDataRoot 'io.github.clash-verge-rev.clash-verge-rev'
+            if (Test-Path -LiteralPath $syntheticStateRoot) {
+              $stateDirectory = Get-Item -LiteralPath $syntheticStateRoot -Force -ErrorAction Stop
+              if (-not $stateDirectory.PSIsContainer) { throw 'Synthetic APPDATA state path is not a directory.' }
+              $remainingStateEntries = @(Get-ChildItem -LiteralPath $syntheticStateRoot -Force -ErrorAction Stop)
+              if ($remainingStateEntries.Count -ne 0) {
+                Write-Host ("Synthetic APPDATA cleanup blocked: stateEntries={0}" -f $remainingStateEntries.Count)
+                throw 'Synthetic APPDATA state directory contains unexpected entries.'
+              }
+              Remove-Item -LiteralPath $syntheticStateRoot -Force -ErrorAction Stop
+            }
+            $remainingAppDataEntries = @(Get-ChildItem -LiteralPath $selfCheckAppDataRoot -Force -ErrorAction Stop)
+            if ($remainingAppDataEntries.Count -ne 0) {
+              Write-Host ("Synthetic APPDATA cleanup blocked: rootEntries={0}" -f $remainingAppDataEntries.Count)
+              throw 'Synthetic APPDATA root contains unexpected entries.'
+            }
+            Remove-Item -LiteralPath $selfCheckAppDataRoot -Force -ErrorAction Stop
           }
 
       - name: Check shared idle transaction before native build
