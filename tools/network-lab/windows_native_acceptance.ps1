@@ -7,6 +7,10 @@ param(
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+$nativeWaitScript = Join-Path $env:PR_SOURCE 'tools\network-lab\windows_native_waits.ps1'
+if (-not (Test-Path -LiteralPath $nativeWaitScript -PathType Leaf)) { throw 'Bounded native wait helper is missing.' }
+. $nativeWaitScript
+
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:GITHUB_REPOSITORY -ne 'smart-tinker/stcvrc') { throw 'Native acceptance is restricted to the disposable public STCVRC GitHub runner.' }
 if (-not $env:PR_SOURCE -or -not $env:CUSTOM_CORE -or -not $env:CVR_258_GUI_SHA256 -or -not $env:CVR_2510_GUI_SHA256) { throw 'The exact PR source, fresh custom core, or pinned CVR GUI SHA is missing.' }
 if (-not $env:STCVRC_NATIVE_PORT_PLAN) { throw 'The shared native DNS port plan is missing.' }
@@ -25,6 +29,9 @@ if (-not (Test-Path -LiteralPath $sshCleanupScript -PathType Leaf)) { throw 'The
 $nativePortPlan = Get-StcvrcNativePortPlan -Path $env:STCVRC_NATIVE_PORT_PLAN
 $expectedVersion = if ($Phase -in @('seed','recovery')) { '2.5.8' } else { '2.5.10' }
 $script:nativePhase = $Phase
+$script:nativeWaitTimedOut = $false
+$script:nativePhaseWatch = [Diagnostics.Stopwatch]::StartNew()
+Write-Host (New-CvrNativeDiagnosticLine -Phase $Phase -Event 'start' -Stage 'phase' -Outcome 'running')
 $expectedGuiSha = if ($expectedVersion -eq '2.5.8') { [string]$env:CVR_258_GUI_SHA256 } else { [string]$env:CVR_2510_GUI_SHA256 }
 $script:expectedServiceSha = if ($expectedVersion -eq '2.5.8') { [string]$env:CVR_258_SERVICE_SHA256 } else { [string]$env:CVR_2510_SERVICE_SHA256 }
 if ($script:expectedServiceSha -notmatch '^[0-9a-f]{64}$') { throw "The pinned CVR $expectedVersion service SHA is missing or malformed." }
@@ -139,14 +146,16 @@ function Assert-FixtureRoute {
     if (-not @($routes | Where-Object { $physical -notcontains [int]$_.InterfaceIndex }).Count) { throw 'Synthetic route is not bound to a non-physical tunnel interface.' }
 }
 function Receive-CdpMessage {
-    $bytes = New-Object byte[] 16384
+    param([Parameter(Mandatory)][DateTime]$DeadlineUtc)
     $builder = [Text.StringBuilder]::new()
     do {
-        $result = $script:cdp.ReceiveAsync([ArraySegment[byte]]::new($bytes), [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        $result = Receive-CvrWebSocketMessage -Socket $script:cdp -DeadlineUtc $DeadlineUtc -BufferSize 16384
         if ($result.MessageType -eq [Net.WebSockets.WebSocketMessageType]::Close) { throw 'WebView2 DevTools websocket closed unexpectedly.' }
-        [void]$builder.Append([Text.Encoding]::UTF8.GetString($bytes, 0, $result.Count))
+        $bytes = $result.Count
+        if ($bytes -lt 0 -or $bytes -gt $result.Buffer.Length) { throw 'WebView2 DevTools websocket returned an invalid frame length.' }
+        [void]$builder.Append([Text.Encoding]::UTF8.GetString($result.Buffer, 0, $bytes))
     } while (-not $result.EndOfMessage)
-    return ($builder.ToString() | ConvertFrom-Json)
+    return ($builder.ToString() | ConvertFrom-Json -ErrorAction Stop)
 }
 function Get-CdpEvaluationError {
     param($Result)
@@ -264,7 +273,8 @@ function Request-CvrGuiExit {
     $packet = @{ id=$script:cdpId; method='Runtime.evaluate'; params=@{ expression=$expression; awaitPromise=$false; returnByValue=$true; userGesture=$true } } | ConvertTo-Json -Compress -Depth 8
     $bytes = [Text.Encoding]::UTF8.GetBytes($packet)
     try {
-        $null = $script:cdp.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+        $deadline = [DateTime]::UtcNow.AddSeconds(15)
+        Send-CvrWebSocketMessage -Socket $script:cdp -Bytes $bytes -MessageType ([Net.WebSockets.WebSocketMessageType]::Text) -DeadlineUtc $deadline
     } catch {
         $snapshot = Get-CdpFailureSnapshot -Command 'exit_app'
         throw "Could not send CVR exit_app request: $($_.Exception.Message); snapshot=$snapshot"
@@ -296,23 +306,30 @@ function Invoke-CvrCommand {
     $expression = "(async()=>await window.__TAURI_INTERNALS__.invoke('$Command',$jsonArgs))()"
     $packet = @{ id=$script:cdpId; method='Runtime.evaluate'; params=@{ expression=$expression; awaitPromise=$true; returnByValue=$true; userGesture=$true } } | ConvertTo-Json -Compress -Depth 20
     $bytes = [Text.Encoding]::UTF8.GetBytes($packet)
-    $null = $script:cdp.SendAsync([ArraySegment[byte]]::new($bytes), [Net.WebSockets.WebSocketMessageType]::Text, $true, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
-    while ($true) {
-        try {
-            $reply = Receive-CdpMessage
-        } catch {
-            $exceptionType = $_.Exception.GetType().FullName
-            $snapshot = Get-CdpFailureSnapshot -Command $Command
-            throw "CDP receive failed while awaiting Tauri command '$Command' ($exceptionType): $($_.Exception.Message); snapshot=$snapshot"
+    $deadline = [DateTime]::UtcNow.AddSeconds(120)
+    $commandWatch = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        Send-CvrWebSocketMessage -Socket $script:cdp -Bytes $bytes -MessageType ([Net.WebSockets.WebSocketMessageType]::Text) -DeadlineUtc $deadline
+        while ([DateTime]::UtcNow -lt $deadline) {
+            try {
+                $reply = Receive-CdpMessage -DeadlineUtc $deadline
+            } catch {
+                $exceptionType = $_.Exception.GetType().FullName
+                $snapshot = Get-CdpFailureSnapshot -Command $Command
+                throw "CDP receive failed while awaiting Tauri command '$Command' ($exceptionType): $($_.Exception.Message); snapshot=$snapshot"
+            }
+            if ($reply.id -ne $script:cdpId) { continue }
+            $evaluationError = Get-CdpEvaluationError -Result $reply.result
+            if ($null -ne $evaluationError) {
+                $detailsJson = ConvertTo-Json -InputObject $reply.result.exceptionDetails -Compress -Depth 12
+                throw "CVR Tauri command $Command failed: $evaluationError; details=$detailsJson"
+            }
+            if ($reply.result.result.PSObject.Properties.Name -contains 'value') { return $reply.result.result.value }
+            return $null
         }
-        if ($reply.id -ne $script:cdpId) { continue }
-        $evaluationError = Get-CdpEvaluationError -Result $reply.result
-        if ($null -ne $evaluationError) {
-            $detailsJson = ConvertTo-Json -InputObject $reply.result.exceptionDetails -Compress -Depth 12
-            throw "CVR Tauri command $Command failed: $evaluationError; details=$detailsJson"
-        }
-        if ($reply.result.result.PSObject.Properties.Name -contains 'value') { return $reply.result.result.value }
-        return $null
+        throw [TimeoutException]::new('Tauri command response exceeded its absolute deadline.')
+    } finally {
+        $commandWatch.Stop()
     }
 }
 function Assert-GlobalUiModesOff {
@@ -1770,7 +1787,7 @@ try {
     }
     if (-not $target) { throw 'GUI WebView2 DevTools page was unavailable; real Tauri commands cannot be asserted.' }
     $script:cdp=[Net.WebSockets.ClientWebSocket]::new()
-    $null = $script:cdp.ConnectAsync([Uri]$target.webSocketDebuggerUrl,[Threading.CancellationToken]::None).GetAwaiter().GetResult()
+    Connect-CvrWebSocketWithDeadline -Socket $script:cdp -Uri ([Uri]$target.webSocketDebuggerUrl) -DeadlineUtc ([DateTime]::UtcNow.AddSeconds(20))
     $deadline=[DateTime]::UtcNow.AddSeconds(15); $ipcReady=$false
     while ([DateTime]::UtcNow -lt $deadline) { try { $null=Invoke-CvrCommand -Command 'get_runtime_state'; $ipcReady=$true; break } catch { Start-Sleep -Milliseconds 500 } }
     if (-not $ipcReady) { throw 'Visible GUI did not expose functioning Tauri commands over WebView2.' }
@@ -1941,14 +1958,14 @@ try {
     Add-Failure "Native setup or GUI/CDP blocker: $($_.Exception.Message)"
 } finally {
     if ($script:cdp) {
-        try { if ($script:cdp.State -eq [Net.WebSockets.WebSocketState]::Open) { $script:cdp.CloseAsync([Net.WebSockets.WebSocketCloseStatus]::NormalClosure,'complete',[Threading.CancellationToken]::None).GetAwaiter().GetResult() } }
+        try { if ($script:cdp.State -eq [Net.WebSockets.WebSocketState]::Open) { Close-CvrWebSocketWithDeadline -Socket $script:cdp -DeadlineUtc ([DateTime]::UtcNow.AddSeconds(3)) } }
         catch { Add-Failure "WebView2 cleanup: $($_.Exception.Message)" }
         $script:cdp.Dispose()
     }
     if (Get-Service -Name $serviceName -ErrorAction SilentlyContinue) { Stop-Service -Name $serviceName -Force -ErrorAction SilentlyContinue; & sc.exe delete $serviceName | Out-Null }
-    if ($gui -and -not $gui.HasExited) { & taskkill.exe /PID $gui.Id /T /F | Out-Null }
+    if ($gui) { try { $guiCleanup = Wait-CvrProcessWithDeadline -Process $gui -TimeoutMilliseconds 1 -CleanupWaitMilliseconds 10000; if (-not $guiCleanup.childStopped) { Add-Failure 'GUI process-tree cleanup could not be confirmed within its bounded wait.' } } catch { Add-Failure 'GUI process-tree cleanup failed within its bounded wait.' } }
     foreach ($name in @('clash-verge','clash-verge-service','verge-mihomo','verge-mihomo-alpha')) { Get-Process -Name $name -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
-    if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
+    if ($server) { try { $serverCleanup = Wait-CvrProcessWithDeadline -Process $server -TimeoutMilliseconds 1 -CleanupWaitMilliseconds 10000; if (-not $serverCleanup.childStopped) { Add-Failure 'Synthetic server process-tree cleanup could not be confirmed within its bounded wait.' } } catch { Add-Failure 'Synthetic server process-tree cleanup failed within its bounded wait.' } }
     if (Test-Path -LiteralPath $script:subscriptionDnsStatePath) { Remove-Item -LiteralPath $script:subscriptionDnsStatePath -Force }
     Start-Sleep -Seconds 2
     if ($script:fixtureSshKeyHash -and $script:fixtureSshKeyAlias) {
@@ -1986,4 +2003,8 @@ $summary=@(
 if ($failures.Count) { $summary += "- Result: FAIL ($($failures.Count) assertion(s))."; $summary += $failures | ForEach-Object { "- Failure: $_" } }
 else { $summary += '- Result: PASS.' }
 Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summary
+$script:nativePhaseWatch.Stop()
+$phaseOutcome = if ($failures.Count) { 'failure' } else { 'success' }
+$phaseExitCode = if ($failures.Count) { 1 } else { 0 }
+Write-Host (New-CvrNativeDiagnosticLine -Phase $Phase -Event 'finish' -Stage 'phase' -ElapsedMs $script:nativePhaseWatch.ElapsedMilliseconds -Outcome $phaseOutcome -ExitCode $phaseExitCode -TimedOut ([bool]$script:nativeWaitTimedOut))
 if ($failures.Count) { throw "Native Windows acceptance failed: $($failures -join ' | ')" }
