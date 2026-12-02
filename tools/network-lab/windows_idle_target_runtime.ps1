@@ -159,7 +159,16 @@ function Get-CvrCorePairPreimage {
     param([string]$InstallDirectory, [string]$BackupRoot)
     Assert-NoService
     Assert-NoCvrProcesses
-    if (-not $BackupRoot) { $BackupRoot = if ($script:idleTargetRuntime) { [string]$script:idleTargetRuntime.BackupRoot } else { [string]$env:RUNNER_TEMP } }
+    if (-not $BackupRoot) {
+        if ($script:idleTargetRuntime) {
+            $BackupRoot = [string]$script:idleTargetRuntime.BackupRoot
+        } elseif (-not [string]::IsNullOrWhiteSpace([string]$env:STCVRC_STAGE_ROOT)) {
+            $stageRoot = [IO.Path]::GetFullPath([string]$env:STCVRC_STAGE_ROOT)
+            $BackupRoot = Join-Path $stageRoot 'local'
+        } else {
+            $BackupRoot = [string]$env:RUNNER_TEMP
+        }
+    }
     if (-not $BackupRoot -or -not (Test-Path -LiteralPath $BackupRoot -PathType Container)) { throw 'Protected core preimage backup root is unavailable.' }
     $targets = @(
         [PSCustomObject]@{ role='Program Files core'; backupLabel='program-files'; path=(Join-Path $InstallDirectory 'verge-mihomo.exe') },
