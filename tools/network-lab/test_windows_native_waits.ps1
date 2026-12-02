@@ -6,7 +6,7 @@ if (-not (Test-Path -LiteralPath $helperPath -PathType Leaf)) {
 }
 . $helperPath
 
-$required = @('Send-CvrWebSocketMessage','Receive-CvrWebSocketMessage','Wait-CvrProcessWithDeadline','New-CvrNativeDiagnosticLine')
+$required = @('Connect-CvrWebSocketWithDeadline','Send-CvrWebSocketMessage','Receive-CvrWebSocketMessage','Close-CvrWebSocketWithDeadline','Wait-CvrProcessWithDeadline','New-CvrNativeDiagnosticLine')
 foreach ($name in $required) {
     if (-not (Get-Command -Name $name -CommandType Function -ErrorAction SilentlyContinue)) {
         throw "Expected behavior RED: required bounded wait function is missing: $name"
@@ -85,6 +85,20 @@ Assert-BoundedTimeout -Name 'CDP receive' -Action {
 }
 $socket.Dispose()
 
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$listener.Start()
+$socket = [Net.WebSockets.ClientWebSocket]::new()
+try {
+    $port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port
+    $deadline = [DateTime]::UtcNow.AddMilliseconds(300)
+    Assert-BoundedTimeout -Name 'CDP connect' -Action {
+        Connect-CvrWebSocketWithDeadline -Socket $socket -Uri ([Uri]("ws://127.0.0.1:$port/devtools")) -DeadlineUtc $deadline
+    }
+} finally {
+    $socket.Dispose()
+    $listener.Stop()
+}
+
 $powerShell51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $child = Start-Process -FilePath $powerShell51 -ArgumentList @('-NoLogo','-NoProfile','-Command','Start-Sleep -Seconds 60') -PassThru -WindowStyle Hidden
 try {
@@ -114,7 +128,7 @@ if ($phaseLine -match '(?i)\\[A-Z]:\\\\|profile|secret|commandline|path=') {
 
 $acceptancePath = Join-Path $PSScriptRoot 'windows_native_acceptance.ps1'
 $acceptanceSource = [IO.File]::ReadAllText($acceptancePath, [Text.UTF8Encoding]::new($false, $true))
-foreach ($call in @('Connect-CvrWebSocketWithDeadline','Send-CvrWebSocketMessage','Receive-CvrWebSocketMessage')) {
+foreach ($call in @('Connect-CvrWebSocketWithDeadline','Send-CvrWebSocketMessage','Receive-CvrWebSocketMessage','Close-CvrWebSocketWithDeadline','Wait-CvrProcessWithDeadline')) {
     if (-not $acceptanceSource.Contains($call)) { throw "Native acceptance does not use bounded CDP helper: $call" }
 }
 if ($acceptanceSource -match 'ConnectAsync\([^;]*CancellationToken\]::None|SendAsync\([^;]*CancellationToken\]::None|ReceiveAsync\([^;]*CancellationToken\]::None') {

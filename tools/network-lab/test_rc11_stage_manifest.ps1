@@ -97,7 +97,8 @@ try {
         'tools/network-lab/windows_idle_baseline_guard.ps1',
         'tools/network-lab/windows_idle_transaction.ps1',
         'tools/network-lab/windows_idle_preflight_package_writer.ps1',
-        'tools/network-lab/windows_idle_preflight.ps1'
+        'tools/network-lab/windows_idle_preflight.ps1',
+        'tools/network-lab/windows_native_waits.ps1'
     )
     foreach ($name in $sourceNames) {
         $path = Join-Path $syntheticSource ($name -replace '/', '\')
@@ -207,7 +208,7 @@ try {
         $manifestSha = Get-StageBytesSha256 $manifestBytes
         Assert-StageTest ($manifestSha -ceq $record.sourceManifest.sha256) 'External manifest digest does not pin archive bytes.'
         $manifest = ConvertFrom-Json -InputObject ([Text.UTF8Encoding]::new($false, $true).GetString($manifestBytes)) -ErrorAction Stop
-        Assert-StageTest ($manifest.schemaVersion -eq 1 -and @($manifest.files).Count -eq 9) 'Source manifest schema or file count is wrong.'
+        Assert-StageTest ($manifest.schemaVersion -eq 1 -and @($manifest.files).Count -eq 10) 'Source manifest schema or file count is wrong.'
         $expectedFiles = @($sourceNames)
         $expectedFiles += @(
             'payload/verge-mihomo.exe',
